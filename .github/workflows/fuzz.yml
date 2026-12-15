@@ -1,0 +1,46 @@
+name: fuzz
+
+on:
+  pull_request:
+  push:
+  workflow_dispatch:
+    inputs:
+      runs:
+        # Same budget as push / PR. The weekly schedule keeps 100000; a manual
+        # 100000-run pass exceeds the 6 h job limit and is cancelled with no
+        # result. Pass a larger value explicitly for a deeper manual run.
+        description: libFuzzer iterations per target
+        default: "2000"
+        required: false
+  schedule:
+    - cron: "23 3 * * 1"
+
+# supersede queued/running builds of the same branch or PR (as M5Unified / M5GFX)
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native-fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: M5HAL
+      - uses: actions/checkout@v6
+        with:
+          repository: m5stack/M5Utility
+          ref: develop
+          path: M5Utility
+      - name: Run bounded ASan and UBSan fuzzers
+        working-directory: M5HAL
+        env:
+          FUZZ_RUNS: ${{ github.event.inputs.runs || (github.event_name == 'schedule' && '100000') || '2000' }}
+          FUZZ_REQUIRE_LIBFUZZER: "1"
+        run: bash scripts/fuzz-test.sh
+      - name: Retain crash reproducers
+        if: failure()
+        uses: actions/upload-artifact@v6
+        with:
+          name: fuzz-reproducers
+          path: M5HAL/.generated/fuzz/artifacts

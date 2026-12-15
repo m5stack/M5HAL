@@ -50,6 +50,7 @@ jobs:
           #  exclude: ''    # path to exclude
           - check: 'src'
           #  exclude: ''
+          - check: 'impl'
           #- check: 'test'
           #- check: 'examples'
           #  exclude: '(Fonts)' # Exclude file paths containing "Fonts"
@@ -65,7 +66,7 @@ jobs:
       - name: Run clang-format style check for C/C++/Protobuf programs.
         uses: jidicula/clang-format-action@v4.16.0 # Using include-regex 10.x or later
         with:
-          clang-format-version: '13'
+          clang-format-version: '18'
           check-path: ${{ matrix.path['check'] }}
           exclude-regex: ${{ matrix.path['exclude'] }}
           include-regex: ${{ env.INCLUDE_REGEX }}
