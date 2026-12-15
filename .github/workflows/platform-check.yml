@@ -8,13 +8,13 @@ on:
     branches:
       - '*'
     paths:
-      - 'src/m5_hal/platform_checker.hpp'
-      - 'src/m5_hal/platforms/**'
+      - 'src/m5_hal/hal/v0/platform_checker.hpp'
+      - 'src/m5_hal/hal/v0/platforms/**'
       - '.github/workflows/platform-check.yml'
   pull_request:
     paths:
-      - 'src/m5_hal/platform_checker.hpp'
-      - 'src/m5_hal/platforms/**'
+      - 'src/m5_hal/hal/v0/platform_checker.hpp'
+      - 'src/m5_hal/hal/v0/platforms/**'
       - '.github/workflows/platform-check.yml'
   workflow_dispatch:
 
@@ -50,7 +50,7 @@ jobs:
         run: |
           mkdir -p platform_check
           cat > platform_check/probe.cpp <<'EOF'
-          #include "m5_hal/platform_checker.hpp"
+          #include "m5_hal/hal/v0/platform_checker.hpp"
 
           #define M5HAL_PROBE_STR2(x)     #x
           #define M5HAL_PROBE_STR(x)      M5HAL_PROBE_STR2(x)
@@ -60,8 +60,9 @@ jobs:
           const char* m5hal_probe_path   = M5HAL_PROBE_PATH(M5HAL_TARGET_PLATFORM_PATH, header.hpp);
           EOF
 
-          # <idf target>:<CONFIG_IDF_TARGET_ macro suffix>, kept in sync with the
-          # targets listed in idf_component.yml
+          # <idf target>:<CONFIG_IDF_TARGET_ macro suffix>, the chips that
+          # have a dedicated v0 platform. Other targets in idf_component.yml use
+          # the generic fallback
           targets="
           esp32:ESP32
           esp32s2:ESP32S2

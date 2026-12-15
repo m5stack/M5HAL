@@ -1,0 +1,86 @@
+# Build every public HowToUse / Advanced example (manual run only).
+#
+# Push and pull_request CI builds the API fence (examples/v2/Test/build_test)
+# and the remote harness, not the user-facing examples, as M5Unified and
+# M5GFX do. Run this workflow by hand before opening a pull request, so a
+# change that breaks an example it does not edit is still caught. The envs are
+# split by target so the three groups build in parallel.
+name: build-check-examples
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: examples (${{ matrix.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: arduino esp32
+            envs: -e HowToUse_GPIO_esp32 -e HowToUse_I2C_esp32 -e HowToUse_SPI_esp32 -e HowToUse_UART_esp32 -e HowToUse_I2SAudio_esp32 -e HowToUse_Bytecode_esp32 -e Advanced_I2CScopedAccess_esp32 -e Advanced_I2CBackendSelect_esp32 -e Advanced_I2CRegistry_esp32 -e Advanced_SPIFramed_esp32 -e Advanced_UARTEcho_esp32 -e Advanced_BytecodeAsync_esp32
+          - name: arduino esp32s3
+            envs: -e HowToUse_GPIO_esp32s3 -e HowToUse_I2C_esp32s3 -e HowToUse_SPI_esp32s3 -e HowToUse_UART_esp32s3 -e HowToUse_I2SAudio_esp32s3 -e HowToUse_Bytecode_esp32s3 -e Advanced_I2CScopedAccess_esp32s3 -e Advanced_I2CRegistry_esp32s3 -e Advanced_SPIFramed_esp32s3 -e Advanced_UARTEcho_esp32s3
+          - name: esp-idf and host
+            envs: -e HowToUse_GPIO_esp32_espidf -e HowToUse_I2C_esp32_espidf -e HowToUse_I2C_host -e HowToUse_SPI_esp32_espidf -e HowToUse_SPI_host -e HowToUse_UART_esp32_espidf -e HowToUse_UART_host -e HowToUse_Bytecode_host -e Advanced_I2CBackendSelect_esp32_espidf
+    steps:
+      - name: Checkout M5HAL
+        uses: actions/checkout@v6
+        with:
+          path: M5HAL
+
+      # Prefer the same-owner fork's develop branch when it exists, falling
+      # back to m5stack/M5Utility (same rule as build-check-pio).
+      - name: Determine M5Utility repo
+        id: m5utility
+        run: |
+          OWNER="${{ github.repository_owner }}"
+          if git ls-remote --heads "https://github.com/$OWNER/M5Utility.git" develop 2>/dev/null | grep -q .; then
+            REPO="$OWNER/M5Utility"
+          else
+            REPO="m5stack/M5Utility"
+          fi
+          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
+          echo "Using $REPO@develop"
+
+      - name: Checkout M5Utility
+        uses: actions/checkout@v6
+        with:
+          repository: ${{ steps.m5utility.outputs.repo }}
+          ref: develop
+          path: M5Utility
+
+      - name: Cache PlatformIO and pip
+        uses: actions/cache@v5
+        continue-on-error: true
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: ${{ runner.os }}-pio-py3.14-${{ hashFiles('M5HAL/platformio.ini', 'M5HAL/pio_envs/**/*.ini*') }}
+          restore-keys: |
+            ${{ runner.os }}-pio-py3.14-
+
+      - name: Setup Python
+        uses: actions/setup-python@v6
+        with:
+          # Pinned: PlatformIO's ESP-IDF builds create their Python env with this
+          # interpreter, and "3.x" moved to a release the IDF 6 requirements
+          # could not install yet (a Rust-built wheel had no build for it). The
+          # cache keys below carry the version so an env built by another
+          # interpreter is never restored.
+          python-version: "3.14"
+
+      - name: Install PlatformIO
+        run: pip3 install -U platformio
+
+      - name: Build examples
+        working-directory: M5HAL
+        env:
+          M5HAL_PIO_EXTRA_CONFIG: pio_envs/*/check.ini.cli
+        run: pio run ${{ matrix.envs }}

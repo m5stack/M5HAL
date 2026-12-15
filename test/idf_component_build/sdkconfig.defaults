@@ -1,0 +1,8 @@
+# Defaults applied to every chip target of the official component build check.
+#
+# CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2 is deliberately absent: it used to be
+# set here so the classic-ESP32 fallback that sat on ESP-IDF's callback slave
+# driver would be compiled somewhere. M5HAL no longer has that flavor -- every
+# I2C slave backend drives the peripheral through the LL headers, classic ESP32
+# included (the best-effort flavor) -- so the option selects nothing M5HAL
+# compiles.

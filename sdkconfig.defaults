@@ -1,0 +1,34 @@
+# ESP-IDF sdkconfig defaults for M5HAL's own PlatformIO espidf project builds
+# (the v2_check_*_espidf compile fences and the v2_hil_* device fixtures). This
+# applies ONLY when M5HAL is the PlatformIO project; consumers that pull M5HAL in
+# as a library/component keep their own sdkconfig.
+#
+# CONFIG_FREERTOS_HZ=1000: the I2C slave HIL device (test/v2/hil/i2c_slave)
+# serves its accessor event-driven (the espidf backend's waitForActivity blocks on
+# an ISR notification), but the wait's safety timeout and the base accessor's
+# delayMs(1) polling fallback both resolve in FreeRTOS ticks. At the IDF default
+# 100 Hz one tick is 10 ms, which coarsens those waits enough to have made an
+# occasional readback overrun the master's tolerance (measured back when the
+# consumer was purely delayMs(1)-polled). A 1 ms tick keeps the timing fine.
+# Harmless for the compile-only check envs.
+CONFIG_FREERTOS_HZ=1000
+
+# CONFIG_I2C_ENABLE_SLAVE_DRIVER_VERSION_2 is deliberately absent. It used to be
+# set here because the classic ESP32 had no stretch-cause HW and fell back to a
+# flavor of SlaveBus_espidf built on ESP-IDF's callback slave driver, which that
+# option selected. There is no such flavor any more: every I2C slave backend
+# drives the peripheral through the LL headers, the classic ESP32 included (the
+# best-effort flavor), so the option selects nothing M5HAL compiles.
+
+# TCP tuning for the remote-bus stream path (RemoteServerTCP examples). The IDF
+# defaults (TCP_WND 5744 = 4xMSS, no SACK) turn a single lost WiFi segment into
+# a full host-side RTO stall: with only 4 segments in flight there are rarely
+# enough dup-ACKs for fast retransmit, so every loss costs ~250 ms. Measured on
+# Core2: remote I2S throughput 58-65 KB/s with 20-25% of host bytes
+# being retransmissions; with a 16xMSS window + SACK the same link sustains the
+# 44.1 kHz stereo nominal rate (176.4 KB/s) with headroom (~190 KB/s ceiling).
+# RAM cost is per open TCP connection and only while data is queued.
+CONFIG_LWIP_TCP_SACK_OUT=y
+CONFIG_LWIP_TCP_WND_DEFAULT=23040
+CONFIG_LWIP_TCP_SND_BUF_DEFAULT=17280
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32

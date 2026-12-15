@@ -1,0 +1,17 @@
+{
+  "manifest": "M5HAL",
+  "upstream_head_sha": "e1c1f921d08aa76124de1e35711f2d4a857870bc",
+  "byte_identical_file_count": 274,
+  "frozen_abi_sha256": {
+    "src/lhal_if/v2/bus/i2c.h": "840a461dbe13da41c1ce1c8668fd9e0bdc0077fcb205c5a19a7829b2bcd166a8",
+    "src/lhal_if/v2/bus/i2c.hpp": "ff72b84493d3b87682adcbaa3f39c50d2e4068f38229bfb7337ce0dea209f690",
+    "src/lhal_if/v2/common.h": "303cce93dea4e00a55c090e23a0a538d110ec5b6739968d09c6f48406e49e129",
+    "src/lhal_if/v2/image/display.h": "9f32b04e90797ff67d4d6377c18dfd23ce4bf6f20fcd96291ae769994282bd9b",
+    "src/lhal_if/v2/image/display.hpp": "bf452a8834e442d56399ca53046717960744f6d09fb24512517907bb0d53c988",
+    "src/lhal_if/v2/image/pixel_format.h": "152671dabe7b84119e85bc0818d9ed7756c3727b749231af32bda4a97998836e",
+    "src/lhal_if/v2/image/pixel_format_ids.h": "bf35ce569d8d75237cc2ac364c085016f6135c34afc73cf4baa03da9b2ec4c3d",
+    "src/lhal_if/v2/image/view.h": "3474e80c72a2896f30d6c6eda4061ce94b3cd086a13ed29a06ab0e69de8dae83"
+  },
+  "has_v0_preserved": true,
+  "forbidden_pattern_hits": 0
+}

@@ -1,0 +1,230 @@
+; =============================================================================
+; M5HAL — v2 HIL (hardware-in-the-loop) envs: host POSIX UART <-> ESP32 echo
+;
+; HIL tests live in test/v2/hil/<name>/{device,host}/ and run via `pio run`.
+; Dedicated environments select device and host sources; the host driver is a
+; gtest binary built with `pio run` and then executed directly.
+;
+; This is a *.ini.cli file: it is NOT auto-loaded (extra_configs only globs
+; *.ini). Load it for a run by pointing M5HAL_PIO_EXTRA_CONFIG at it (no copy):
+;   export M5HAL_PIO_EXTRA_CONFIG=pio_envs/v2/hil.ini.cli
+; The runner test/v2/hil/hil-run.sh sets this for you.
+;
+; Setup (M5Stack Core BASIC, classic ESP32): the echo firmware drives UART0
+; (GPIO1=TX / GPIO3=RX = the USB bridge) via M5HAL UART, echo-only, no logging.
+; No extra wiring: the existing USB cable is the echo channel.
+;
+; Manual run:
+;   export M5HAL_PIO_EXTRA_CONFIG=pio_envs/v2/hil.ini.cli
+;   pio run -e v2_hil_uart_echo_device_esp32 -t upload                 # flash device
+;   pio run -e v2_hil_uart_echo_host                                   # build host
+;   M5HAL_POSIX_UART_PORT=/dev/cu.usbserial-XXXX \
+;     .pio/build/v2_hil_uart_echo_host/program
+;   (M5HAL_POSIX_UART_BAUD optional, default 115200. For a high-baud run also
+;    flash with PLATFORMIO_BUILD_FLAGS="-DM5HAL_HIL_UART_ECHO_BAUD_RATE=<baud>".)
+; Or one-shot: test/v2/hil/hil-run.sh uart_echo [port] [baud]
+; =============================================================================
+
+[env:v2_hil_uart_echo_device_esp32]
+extends = common_esp32dev, common_arduino
+build_src_filter = +<*> +<../test/v2/hil/uart_echo/device/uart_echo.cpp>
+build_flags =
+    ${common_esp32.build_flags}
+    -DCORE_DEBUG_LEVEL=0
+
+[env:v2_hil_uart_echo_host]
+extends = common_native, test_fw
+build_src_filter = +<*> +<../test/v2/hil/uart_echo/host/uart_echo.cpp>
+
+; ESP UART console readableBytes — the device echoes only input first reported
+; by Bus_console::readableBytes(). The existing uart_echo host drives it.
+[env:v2_hil_console_readable_device_esp32]
+extends = common_esp32dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/console_readable/device/console_readable.cpp>
+
+; -----------------------------------------------------------------------------
+; Arduino adopted-bus ownership — Core2 remote server borrows externally
+; initialised Wire/HSPI objects; a POSIX host repeatedly creates, transfers,
+; releases and recreates each logical bus. Wiring and two-phase responder
+; commands: test/v2/hil/remote_adopt/README.md.
+[env:v2_hil_remote_adopt_device_arduino_esp32]
+extends = common_esp32dev, common_arduino
+build_src_filter = +<*> +<../test/v2/hil/remote_adopt/device/remote_adopt.cpp>
+build_flags =
+    ${common_esp32.build_flags}
+    -DCORE_DEBUG_LEVEL=0
+
+[env:v2_hil_remote_adopt_host]
+extends = common_native
+build_src_filter = +<*> +<../test/v2/hil/remote_adopt/host/remote_adopt.cpp>
+
+; -----------------------------------------------------------------------------
+; I2C slave (clock-stretch backend) — 2-board HIL: a CoreS3SE (ESP32-S3) slave
+; driven through the public M5HAL API (SlaveBus_espidf + SlaveRegMapAccessor)
+; against a Core2 verification master. Unlike uart_echo there is NO POSIX host:
+; the master is a second board running one of the public master fixtures below,
+; and acceptance is read from the
+; master's serial (BAD=0 across the WTR/SPLIT/WTEST x {100,400,800} kHz matrix).
+; This env builds the device only, so check_hil()'s compile fence covers it
+; without the master tree.
+;
+; The device exercises the LL clock-stretch backend, selected on the S3
+; (SOC_I2C_SLAVE_CAN_GET_STRETCH_CAUSE). framework=espidf (IDF5): the LL path
+; needs the stretch-cause caps + i2c_ll_* helpers that the Arduino platform
+; (espressif32@6.12.0 = IDF 4.4) does not ship. Wiring + flash steps live in the
+; source: test/v2/hil/i2c_slave/device/i2c_slave.cpp.
+[env:v2_hil_i2c_slave_device_esp32s3]
+extends = common_esp32s3dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/device/i2c_slave.cpp>
+; This env needs a 1 kHz FreeRTOS tick (CONFIG_FREERTOS_HZ=1000). The accessor's
+; polling waits are delayMs(1) = one tick; at the IDF-default 100 Hz that is 10 ms,
+; which dominated the slave's per-transaction response latency and let an
+; occasional readback overrun the master's tolerance (INVALID_STATE). 1 ms ticks
+; make the polling ~10x finer and the HIL matrix clean. Set via the project-root
+; sdkconfig.defaults (this platform pin does not honor PlatformIO custom_sdkconfig).
+
+; ESP32-C61 variant of the register-map slave device: same firmware, RISC-V
+; stretch-cause SoC, wired SDA=GPIO5 / SCL=GPIO6 to a BASIC/Core2 master's
+; Port A. This is the slave-clock-fix cross-chip smoke target (the C61 boot code does not
+; yet gate the I2C functional clock, so it also runs UNFIXED builds -- a PASS
+; here is a regression check, not the decisive cold-boot proof; that needs
+; C6/H2). Board def + platform mirror the ESP32_I2C_slave_example rig: the C61
+; board is unknown to espressif32@6.12.0, so this env rides the pioarduino
+; platform pin (common_esp32_arduino3 supplies only the platform zip; the
+; framework axis below overrides to espidf = IDF 5.5.x, same as the example's
+; common_pioidf).
+[env:v2_hil_i2c_slave_device_esp32c61]
+extends = common_esp32_arduino3, common_espidf
+board = esp32-c61-devkitc1
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/device/i2c_slave.cpp>
+build_flags = -DM5HAL_HIL_I2C_PIN_SDA=5 -DM5HAL_HIL_I2C_PIN_SCL=6
+
+; ESP32-C6 / ESP32-H2 variants of the register-map slave device, for the
+; controller-clock cold-boot proof (the decisive rig): the C6/H2 boot code
+; explicitly gates the I2C functional clock off (PCR i2c_sclk_en), so a build with
+; -DM5HAL_DEBUG_ESPIDF_I2C_SLAVE_NO_CONTROLLER_CLOCK=1 (the pre-fix behavior, injected via
+; PLATFORMIO_BUILD_FLAGS) must be dead on cold boot while the fixed build works.
+; Rig = M5 NanoC6 <-> NanoH2, Port A cross-wired, both SDA=GPIO2 / SCL=GPIO1
+; (the device fixture's defaults, stated here explicitly anyway). Same
+; pioarduino platform ride as the C61 env above.
+[env:v2_hil_i2c_slave_device_esp32c6]
+extends = common_esp32_arduino3, common_espidf
+board = esp32-c6-devkitm-1
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/device/i2c_slave.cpp>
+build_flags = -DM5HAL_HIL_I2C_PIN_SDA=2 -DM5HAL_HIL_I2C_PIN_SCL=1
+
+[env:v2_hil_i2c_slave_device_esp32h2]
+extends = common_esp32_arduino3, common_espidf
+board = esp32-h2-devkitm-1
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/device/i2c_slave.cpp>
+build_flags = -DM5HAL_HIL_I2C_PIN_SDA=2 -DM5HAL_HIL_I2C_PIN_SCL=1
+
+; Classic ESP32 (Core2) variant of the register-map slave device, for the
+; master-role-rotation matrix: Core2 has no stretch-cause HW, so SlaveBus_espidf
+; selects the LL best-effort (BE) flavor and the accessor's register map is
+; served from the backend ISR (bindIsrRegMap fast path, spec/design/
+; i2c_slave.md) -- WTR/SPLIT reads work best-effort without clock stretch.
+; Acceptance = 100/400 kHz PASS; 800 kHz is informational only. The sweep
+; master must skip T14 against this slave (prefill consumes onRead counter
+; values ahead of the wire): inject PLATFORMIO_BUILD_FLAGS="-DSWEEP_SKIP_T14".
+; Address 0x41: the multi-slave shared bus already assigns 0x42/0x43/0x44 to
+; the S3/C6/H2 boards. Port A wiring = SDA=GPIO32 / SCL=GPIO33 (Core2's own
+; Port A pins, distinct from the S3/C6/H2 boards' G2/G1).
+[env:v2_hil_i2c_slave_device_esp32]
+extends = common_esp32dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/device/i2c_slave.cpp>
+build_flags = -DM5HAL_HIL_I2C_PIN_SDA=32 -DM5HAL_HIL_I2C_PIN_SCL=33 -DM5HAL_HIL_I2C_SLAVE_ADDR=0x41
+
+; QUEUE-DRIVEN I2C slave lifecycle HIL. A CoreS3 uses the public
+; i2c::SlaveAccessor with caller-owned Byte/Byte queues, TX preload, Fill
+; underrun, finite endAccess, and release/init/reuse. Pair it with the Core2
+; independent ESP-IDF master below. Protocol and acceptance:
+; test/v2/hil/i2c_slave/README.md.
+[env:v2_hil_i2c_slave_queue_device_esp32s3]
+extends = common_esp32s3dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/device/i2c_slave_queue.cpp>
+
+[env:v2_hil_i2c_slave_queue_master_idf_esp32]
+extends = common_esp32dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/master/i2c_slave_queue_master.cpp>
+
+; INDEPENDENT verification master for the register-map HIL pair (pairs with
+; device/i2c_slave.cpp): unlike the two envs above, this firmware drives the
+; vendor transport directly (Arduino Wire, or the ESP-IDF i2c_master driver
+; below) instead of the M5HAL master API, so the SlaveBus_espidf slave is
+; validated by code that cannot share a bug with M5HAL's own master. Sweeps
+; SPLIT / WTR / window-base / repeat-read / 0xFF wrap / 96B long read+write /
+; a 200-round zero-gap stress, PLUS a WTR read / SPLIT read / WRITETEST-
+; equivalent write-then-verify length sweep (n=1..64 / k=1..48), at
+; 100/400/800 kHz, and prints a RESULT line covering the WTR/SPLIT/WTEST sweeps.
+; Source + wiring: test/v2/hil/i2c_slave/master/i2c_regmap_sweep_master.cpp.
+[env:v2_hil_i2c_regmap_sweep_master_arduino_esp32]
+extends = common_esp32dev, common_arduino
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/master/i2c_regmap_sweep_master.cpp>
+
+; Same fixture over the ESP-IDF `driver/i2c_master.h` (generation-5) driver
+; instead of Arduino Wire -- i2c_master_transmit_receive gives it a
+; software-gap-free repeated START for the WTR path, the strictest stretch
+; exercise of the two transports.
+[env:v2_hil_i2c_regmap_sweep_master_idf_esp32]
+extends = common_esp32dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/master/i2c_regmap_sweep_master.cpp>
+
+; C6 / H2 masters for the cold-boot rig (NanoC6 <-> NanoH2): each board
+; takes a turn as the sweep master while the other runs the slave device env
+; above, so the A/B proof covers both directions. IDF transport only (the
+; strictest of the two); Port A wiring = SDA=GPIO2 / SCL=GPIO1 on both.
+[env:v2_hil_i2c_regmap_sweep_master_idf_esp32c6]
+extends = common_esp32_arduino3, common_espidf
+board = esp32-c6-devkitm-1
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/master/i2c_regmap_sweep_master.cpp>
+build_flags = -DMASTER_PIN_SDA=2 -DMASTER_PIN_SCL=1
+
+[env:v2_hil_i2c_regmap_sweep_master_idf_esp32h2]
+extends = common_esp32_arduino3, common_espidf
+board = esp32-h2-devkitm-1
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/master/i2c_regmap_sweep_master.cpp>
+build_flags = -DMASTER_PIN_SDA=2 -DMASTER_PIN_SCL=1
+
+; CoreS3 (ESP32-S3) master, for the multi-slave master-role-rotation matrix (each of
+; the 4 shared-bus boards takes a turn as master). Port A wiring = SDA=GPIO2 /
+; SCL=GPIO1, same convention as the C6/H2 masters above.
+[env:v2_hil_i2c_regmap_sweep_master_idf_esp32s3]
+extends = common_esp32s3dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_slave/master/i2c_regmap_sweep_master.cpp>
+build_flags = -DMASTER_PIN_SDA=2 -DMASTER_PIN_SCL=1
+
+; SPI slave HIL: public SpiSlaveBus_espidf + SpiSlaveAccessor on a CoreS3.
+; A Core2 bench master clocks a continuous ramp; the first transaction is a
+; synchronization capture and the next 100 must be continuous. Wiring and
+; acceptance: test/v2/hil/spi_slave/README.md.
+[env:v2_hil_spi_slave_echo_esp32s3]
+extends = common_esp32s3dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/spi_slave/device/spi_echo.cpp>
+
+; --- I2C NACK -> STOP observation (M5Stack Core BASIC, SDA=G21 / SCL=G22) ---
+; Addresses an absent target so the address byte is NACKed, then prints the
+; result and the SDA / SCL levels sampled right after the call returns. A
+; logic analyzer on G21 / G22 shows whether each backend emitted a STOP.
+; Source: test/v2/hil/i2c_nack_stop/device/i2c_nack_stop.cpp
+[env:v2_hil_i2c_nack_stop_arduino_esp32]
+extends = common_esp32dev, common_arduino
+build_src_filter = +<*> +<../test/v2/hil/i2c_nack_stop/device/i2c_nack_stop.cpp>
+build_flags = ${common_esp32.build_flags} '-DM5HAL_HIL_NACK_STOP_LABEL="arduino"'
+
+[env:v2_hil_i2c_nack_stop_software_esp32]
+extends = common_esp32dev, common_arduino
+build_src_filter = +<*> +<../test/v2/hil/i2c_nack_stop/device/i2c_nack_stop.cpp>
+build_flags = ${common_esp32.build_flags} '-DM5HAL_HIL_NACK_STOP_LABEL="software"'
+    -DM5HAL_CONFIG_VARIANT_I2C=M5HAL_V2_VARIANT_ID_FRAMEWORK_SOFTWARE
+
+[env:v2_hil_i2c_nack_stop_gen5_esp32]
+extends = common_esp32dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_nack_stop/device/i2c_nack_stop.cpp>
+build_flags = ${common_esp32.build_flags} '-DM5HAL_HIL_NACK_STOP_LABEL="gen5"'
+
+[env:v2_hil_i2c_nack_stop_gen4_esp32]
+extends = common_esp32dev_espidf5, common_espidf
+build_src_filter = +<*> +<../test/v2/hil/i2c_nack_stop/device/i2c_nack_stop.cpp>
+build_flags = ${common_esp32.build_flags} '-DM5HAL_HIL_NACK_STOP_LABEL="gen4"'
+    -DLHAL_CONFIG_ESPIDF_I2C_MASTER_LEGACY_DRIVER=1

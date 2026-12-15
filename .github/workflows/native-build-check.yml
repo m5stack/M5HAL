@@ -13,6 +13,7 @@ on:
       - 'src/**.h'
       - 'src/**.c'
       - 'src/**.inl'
+      - 'impl/**'
       - '.github/workflows/native-build-check.yml'
   pull_request:
     paths:
@@ -21,6 +22,7 @@ on:
       - 'src/**.h'
       - 'src/**.c'
       - 'src/**.inl'
+      - 'impl/**'
       - '.github/workflows/native-build-check.yml'
   workflow_dispatch:
 
@@ -38,7 +40,7 @@ jobs:
   # (native) build depends on M5HAL building for the host as well. Guard it
   # here to keep the failure on the side that caused it.
   native-build:
-    name: Native:Build (${{ matrix.os }})
+    name: Native:Build (${{ matrix.os }}, C++${{ matrix.cxx }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 12
 
@@ -49,6 +51,12 @@ jobs:
           - ubuntu-latest
           - macos-latest
           - windows-latest
+        # 11: v0 only, the v2 sources compile to nothing. 17: v0 and v2.
+        # macOS builds only C++17: its hosted runners are often unavailable.
+        cxx: [11, 17]
+        exclude:
+          - os: macos-latest
+            cxx: 11
 
     steps:
       - name: Checkout M5HAL
@@ -84,7 +92,7 @@ jobs:
           cmake_minimum_required(VERSION 3.16)
           project(m5hal_native_check CXX)
 
-          set(CMAKE_CXX_STANDARD 11)
+          set(CMAKE_CXX_STANDARD ${M5HAL_CHECK_CXX})
           set(CMAKE_CXX_STANDARD_REQUIRED ON)
           set(CMAKE_CXX_EXTENSIONS OFF)
 
@@ -106,6 +114,7 @@ jobs:
         run: |
           cmake -S native_check -B native_check/build \
             -DM5HAL_DIR="${{ github.workspace }}/M5HAL" \
+            -DM5HAL_CHECK_CXX=${{ matrix.cxx }} \
             -DM5UTILITY_DIR="${{ github.workspace }}/M5Utility"
 
       - name: Build
