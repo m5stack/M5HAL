@@ -68,11 +68,12 @@ jobs:
         with:
           path: M5HAL
 
+      # M5HAL tracks the main branch of M5Utility (see idf_component.yml)
       - name: Checkout M5Utility (sibling component)
         uses: actions/checkout@v6
         with:
           repository: m5stack/M5Utility
-          ref: develop
+          ref: main
           path: M5Utility
 
       - name: Build M5HAL component for ${{ matrix.target }}

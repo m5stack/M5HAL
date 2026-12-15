@@ -34,25 +34,12 @@ jobs:
         with:
           path: M5HAL
 
-      # Prefer the same-owner fork's develop branch when it exists, falling
-      # back to m5stack/M5Utility (same rule as build-check-pio).
-      - name: Determine M5Utility repo
-        id: m5utility
-        run: |
-          OWNER="${{ github.repository_owner }}"
-          if git ls-remote --heads "https://github.com/$OWNER/M5Utility.git" develop 2>/dev/null | grep -q .; then
-            REPO="$OWNER/M5Utility"
-          else
-            REPO="m5stack/M5Utility"
-          fi
-          echo "repo=$REPO" >> "$GITHUB_OUTPUT"
-          echo "Using $REPO@develop"
-
+      # M5HAL tracks the main branch of M5Utility (see idf_component.yml)
       - name: Checkout M5Utility
         uses: actions/checkout@v6
         with:
-          repository: ${{ steps.m5utility.outputs.repo }}
-          ref: develop
+          repository: m5stack/M5Utility
+          ref: main
           path: M5Utility
 
       - name: Cache PlatformIO and pip

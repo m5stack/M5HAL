@@ -27,10 +27,11 @@ jobs:
       - uses: actions/checkout@v6
         with:
           path: M5HAL
+      # M5HAL tracks the main branch of M5Utility (see idf_component.yml)
       - uses: actions/checkout@v6
         with:
           repository: m5stack/M5Utility
-          ref: develop
+          ref: main
           path: M5Utility
       - name: Run bounded ASan and UBSan fuzzers
         working-directory: M5HAL
