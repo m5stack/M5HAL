@@ -11,6 +11,7 @@ on:
     branches:
       - '*'
     paths:
+      - '*'
       - '**.ino'
       - '**.cpp'
       - '**.hpp'
@@ -31,27 +32,16 @@ on:
       - '**.clang-format'
   workflow_dispatch:
 
-defaults:
-  run:
-    shell: bash
-
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   formatting-check:
     name: Formatting Check
-    runs-on: ubuntu-latest
+    runs-on: [self-hosted, Linux, X64]
     strategy:
       matrix:
         path:
-          #- check: './'    # path to include
-          #  exclude: ''    # path to exclude
-          - check: 'src'
-          #  exclude: ''
-          #- check: 'test'
-          #- check: 'examples'
+          - check: './'    # path to include
+            exclude: ''    # path to exclude
+          #- check: 'src'
           #  exclude: '(Fonts)' # Exclude file paths containing "Fonts"
           #- check: 'examples'
           #  exclude: ''
@@ -63,9 +53,9 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
 
       - name: Run clang-format style check for C/C++/Protobuf programs.
-        uses: jidicula/clang-format-action@v4.16.0 # Using include-regex 10.x or later
+        uses: jidicula/clang-format-action@v4.10.2 # Using include-regex 10.x or later
         with:
-          clang-format-version: '13'
+          clang-format-version: '18'
           check-path: ${{ matrix.path['check'] }}
           exclude-regex: ${{ matrix.path['exclude'] }}
           include-regex: ${{ env.INCLUDE_REGEX }}
