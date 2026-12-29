@@ -29,6 +29,7 @@ enum class usage_t : uint8_t {
     Temp,
     Persistent,
     PersistentSlow,
+    PersistentDma,
 };
 ```
 
@@ -114,7 +115,7 @@ pool の先頭は 64 byte 境界に揃える（全環境共通）。ESP-IDF で�
 - 新旧 run が同じ位置なら pointer は変えず、違う位置なら `preserve_size` を上限に data を移動する
 - pool 内に十分な run がない、または pool サイズを超える場合は、Allocator 側で新規確保・copy・旧 buffer 解放へ fallback する
 
-`FixedBlockPool::reallocate()` は metadata update と pool 内 copy を pool lock 内で完了させる。これは copy 中に旧 run が別 task へ再利用されることを避けるためである。pool block 数は最大 32 であり、temp buffer の pool 内移動は短い処理に留まる前提とする。
+`FixedBlockPool::reallocate()` は新旧の run の和集合を lock 内で予約し、copy は lock の外で行う。予約中は旧 run が別 task へ再利用されない (§lock / ISR)。
 
 fallback pointer の再確保は構築時の `FallbackOps` に `realloc_fn_t` があればそれを優先する。fallback `realloc_fn_t` も `preserve_size` を copy 上限として扱う。省略時は fallback `malloc` / copy / fallback `free` で動作する。pool pointer から fallback へ移る場合は fallback `realloc_fn_t` に pool pointer を渡さず、新規 fallback allocation に copy してから pool を解放する。
 
@@ -144,7 +145,7 @@ fallback pointer の再確保は構築時の `FallbackOps` に `realloc_fn_t` �
 
 ESP-IDF の SPI master は常駐の DMA 領域を持たない。最初の Access で確保するのは transaction descriptor だけで、driver が ISR から参照するため `MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA` の heap から確保し、バスを破棄するまで保持する。データの bounce buffer は、転送ごとにバスを生成した `ResourceDomain` の allocator から `usage_t::Temp` で、そのチャンクの長さだけ借り、driver が descriptor を返した時点で返却する。受信 stream の pool run のように DMA から直接読める TX データは、bounce を借りずに driver へ渡す。このため Access の開始が成功した後でも、転送が `OUT_OF_RESOURCE` で失敗しうる。先行するチャンクが driver にある間は、その返却を待って再試行する。driver が descriptor を返さないままバスを破棄した場合は、descriptor と bounce buffer を解放せずに残し、`AllocatorRef` で bounce buffer の pool を保持する。転送の失敗で Source から切り離した送信 run も、その Source の allocator の `AllocatorRef` と一緒に持つので、Source と allocator を先に破棄しても driver が読む領域は解放されない。
 
-`usage_t::Persistent` / `usage_t::PersistentSlow` は pool を使わず fallback へ直接回す。default fallbackは `std::malloc` / `std::free` とする。
+`usage_t::Persistent` / `usage_t::PersistentSlow` / `usage_t::PersistentDma` は pool を使わず fallback へ直接回す。default fallbackは `std::malloc` / `std::free` とする。
 
 fallback family は `Allocator` の構築時に `FallbackOps` として値渡しし、object lifetime中は固定する。全関数がnullなら標準 `malloc` / `realloc` / `free` family、custom familyはmalloc/freeの組を必須、reallocだけ任意とする。組が不正ならdebugでassertし、releaseでは混成familyを使わず標準familyへ退避する。確保後の差し替えを許さないため、確保元と解放元が分離しない。
 
@@ -155,6 +156,7 @@ ESP-IDF fallback の usage mapping:
 - `usage_t::Temp`: `heap_caps_aligned_alloc` に 64 byte の整列と `MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA` を指定する。fallback pointer の再確保も同じ条件で新規確保し、成功時に保持する範囲をコピーして旧領域を解放する。
 - `usage_t::Persistent`: `MALLOC_CAP_DEFAULT`
 - `usage_t::PersistentSlow`: `MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT` を優先し、失敗時は `MALLOC_CAP_DEFAULT`
+- `usage_t::PersistentDma`: `heap_caps_aligned_alloc` に 64 byte の整列と `MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA` を指定する (pool を消費しない長期保持 DMA 領域向け)
 
 native や ESP-IDF 以外の環境では、fallback hook 未設定時に `std::malloc` / `std::free` を使う。Allocator 本体の public API は framework-specific fallback に依存しない。
 

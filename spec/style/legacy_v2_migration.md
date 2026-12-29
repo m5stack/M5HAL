@@ -14,7 +14,7 @@
 | `acquire(BusConfig_<variant>{...})` | `acquire(cfg)`（`BusConfig`） | config型でproviderを選ばない。buildで選ばれたproviderがportable configを受ける |
 | `BackendFor<Config>` | 通常は`Hal.<kind>.acquire(cfg)` | direct provider型が必要な場合だけ`Bus_<variant>::init(...)`をadvanced escape hatchとして使う |
 | `attach(native)` / `open(path)` | `acquire(cfg, native::borrowed(native))` / `acquire(cfg, native::managed(native))` | 対応policyはproviderごとに明示される。未対応の組合せは利用できない |
-| `bus.release()` | registry管理: `Hal.<kind>.close(handle)`、direct: `bus.close()` | registry管理handleのcloseはsole ownerを要求し、成功時にhandleを消費する |
+| `bus.release()` | registry管理: `Hal.<kind>.close(handle)`、direct: `bus.close()` | handleは値型で、closeはAccessの実行中・待機中とremoteのwire ID登録中だけ`BUSY`を返す。成功後は残っているコピーの操作が`CLOSED`になる |
 
 registryから取得したBusは、具象型へdowncastして`close()`を迂回呼出ししてはならない。
 実装もregistry-bound instanceを`INVALID_STATE`で拒否する。direct Busは`close()`成功後に同じ
@@ -96,7 +96,7 @@ i2c::StaticI2cSegmentStorage<16> segments;
 i2c::SlaveAccessor endpoint{bus, storage.tx(), storage.rx(), segments.storage()};
 
 auto preload = endpoint.write(preloaded_reply);
-if (!preload.has_value()) { return m5::stl::make_unexpected(preload.error()); }
+if (!preload.has_value()) { return m5::hal::v2::make_unexpected(preload.error()); }
 auto started = endpoint.startListening();
 if (!started.has_value()) {
     return started;  // ロック競合(BUSY)などの開始エラーを呼び出し元に返す
@@ -109,7 +109,7 @@ if (!stopped.completed()) {
     const auto e = stopped.operation() < error::error_t::OK ? stopped.operation()
                  : stopped.endingError() < error::error_t::OK ? stopped.endingError()
                                                               : error::error_t::UNKNOWN_ERROR;
-    return m5::stl::make_unexpected(e);
+    return m5::hal::v2::make_unexpected(e);
 }
 ```
 

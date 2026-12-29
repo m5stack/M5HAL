@@ -26,9 +26,11 @@ async executor連携はスコープ外とする。
 - RTS / CTS と buffer size は identity 外だが、同一 TX/RX identity の acquire で値が食い違う場合は
   `INVALID_STATE` を返す (既存 bus は再構成しない)。ESP-IDF は portable `acquire(cfg)` を提供する。
   Arduino は初期化済みの `HardwareSerial` または `Stream` の `native::borrowed`、POSIX は
-  `native::managed(NativePath{path})` または `native::borrowed(NativeFd{fd})` を使う。
+  `native::managed(uart::NativePath{path})` または `native::borrowed(uart::NativeFd{fd})` を使う。
 - POSIX の native registry 取得では fd または path を endpoint とし、GPIO ピンは未指定にする。
   `Bus_posix::init` の fd / path overload で直接初期化する場合、GPIO ピンは endpoint の選択に使われない。
+- ESP-IDF は、指定された `pin_rts` / `pin_cts` のハードウェアフロー制御を有効にする (片方だけの指定も可。両方 `-1` なら無効)。
+  RTS を下げる閾値は FIFO 長から決める。Arduino の借用した serial のフロー制御は、貸す側が設定する。
 - remote の動的取得は `pin_rts` / `pin_cts` を搬送しない。既定値 `-1` 以外の指定は `UNSUPPORTED`。
 - UART は **static-backend policy** ([bus_accessor.md](bus_accessor.md) §UART / I2S / PDM: static-backend policy 参照)。
 
@@ -112,6 +114,9 @@ class Accessor {
 
 }
 ```
+
+`readableBytes()` は到着済みの量を返す。remote のバスは相手へ問い合わせず、常に 0 を返す。remote では
+`readableBytes()` を待たず、`first_byte_timeout` を付けて `read()` する。
 
 ピンとバッファサイズは名前付きのセッターで指定する。
 `auto cfg = uart::BusConfig{}.setPinTx(17).setPinRx(16).setRxBufferSize(512);`。
@@ -253,12 +258,12 @@ wire streaming の別経路 — [remote.md](remote.md))。
 開始していないため、直前の status を保持する。
 
 **物理UARTのAccessを閉じる際は、backendに応じて送信完了まで待つ。**
-ESP-IDFの完了待ちには期限がない。数ms以内に復帰する必要がある場合は別タスクでAccessを実行する。
+ESP-IDFの完了待ちには、CTS を使う場合の `write_timeout` を除いて期限がない。数ms以内に復帰する必要がある場合は別タスクでAccessを実行する。
 backendごとの待ちの違いを以下に示す。
 
 | backend | write 復帰タイミング | `write_timeout` の扱い |
 |---|---|---|
-| ESP-IDF | FIFOまたはdriver bufferへ受理された時点 | `write_timeout` はTX空き待ち。旧SDKのbuffer有効時は前の小バッチの完了で空きを確認する。Access終了では `uart_wait_tx_done()` を内部の `portMAX_DELAY` で待つ |
+| ESP-IDF | FIFOまたはdriver bufferへ受理された時点 | `write_timeout` はTX空き待ち。旧SDKのbuffer有効時は、CTS を使わず、満杯のbufferを送る時間の2倍が `write_timeout` に収まる設定ならdriverの空き待ちに任せる (driverの待ちに期限は無いので、flash書き込み等で送信割り込みが長く止まると `write_timeout` を越えうる)。それ以外は前の小バッチの完了で空きを確認する。Access終了では `uart_wait_tx_done()` を内部の `portMAX_DELAY` で待つ。**CTS を使う場合の終了の待ちは `write_timeout` まで**とし、満了は `endAccess()` の `TIMEOUT_ERROR` になる。次の取得は、渡せなかった残りを CTS を待たずに送り出してから始める |
 | ESP console UART | ConsoleがFIFO専用のdriverを導入した場合はFIFOへの受理時点。既存driverを借用する場合は送信完了を待って1バイトずつ受理 | `write_timeout` は空きまたは借用時の完了待ち。Access終了時にも物理TXの完了まで待つ |
 | ESP-IDF USB CDC | TinyUSB queueへの受理時点 | 空き待ちは `write_timeout`。Access終了時のflushは独立した有限の1000 ms |
 | Arduino | serialへの受理時点 | 借用した型の `availableForWrite()` で `write_timeout` の間だけ空きを待つ。Spresense の `HardwareSerial` も空き照会を提供する。完了待ちはAccess終了時の `flush()` が担当する |
@@ -266,11 +271,17 @@ backendごとの待ちの違いを以下に示す。
 | USB Serial-JTAG | driverへの受理まで。`endAccess()` はdrainを待たず成功を返す | I/Oの待ちは各read/write設定 |
 | remote | peerの受理バイト数を終端Responseで確認した時点 | 正のshort writeは通常peer側でsuffixを継続する。peerの後始末が失敗した場合や受理後に次の空き待ちが満了した場合は、受理済み量を返してstreamを閉じる。応答期限とRX short readは[remote.md](remote.md) §UART stream timeout / short transfer |
 
-空き照会のない型で借用した Arduino `Stream`（Spresense の `Stream&` など）では、各チャンクを core の `write()` に一度渡す。この呼び出しはブロックする場合があり、`write_timeout` で復帰時間を制限できない。
+送信の空きを知らせない型で借用した Arduino `Stream` では、各チャンクを core の `write()` に一度渡す。
+`availableForWrite()` を持たない型 (Spresense の `Stream&` など) と、既定の実装のまま常に 0 を返す型
+(TCP クライアント、ファイル、UNO R4 の UART など) がこれに当たる。0 は「満杯」と区別できないため、
+`HardwareSerial` が照会を自分で宣言する core (ESP32・ESP8266・STM32 など) の UART と、
+借用時か送信時に一度でも正の空きを返した型だけを、空きを知らせる型として扱う。
+`write()` が何も受け取らずに戻ったときは、`write_timeout` の間だけ渡し直す (無限なら受け取られるまで)。この呼び出しはブロックする場合があり、`write_timeout` で復帰時間を制限できない。
 
 ## error semantics
 
-- API contract 違反（bus kind 不一致、再設定する経路での baud/data bits/stop bits/parity の未対応値、POSIX の null path 等）は `INVALID_ARGUMENT`。
+- API contract 違反（bus kind 不一致、再設定する経路での baud/data bits/stop bits/parity の未対応値、POSIX の null path、長さが 0 でない null のデータ等）は `INVALID_ARGUMENT`。
+- POSIX の managed UART の `invert = true` は `UNSUPPORTED` (termios に信号を反転する設定が無い)。借用 (`NativeFd`) は貸し手の線路設定を使うため、`invert` を含む線路設定を見ない。
 - 受信 timeout は `TIMEOUT_ERROR` ではなく正常な短い read（0 byte または partial）として扱う。送信は受理済みbyteが無いtimeoutを`TIMEOUT_ERROR`とし、受理済みprefixがあればそのbyte数をshort successとして返す。
 - POSIX の `open` / `termios` / `select` / `read` / `write` 失敗、および ESP-IDF driver の未分類 `esp_err_t` は transport/OS/driver 障害として `IO_ERROR`。
 - driver install や一時 buffer 確保など bounded resource の不足は `OUT_OF_RESOURCE`。

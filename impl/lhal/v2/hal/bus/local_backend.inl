@@ -63,13 +63,18 @@ void LocalBackend::adoptSlaveProvider(std::unique_ptr<ILocalSlaveProvider> provi
     slot.slave_provider       = slot.owned_slave_provider.get();
 }
 
-result_t<void> LocalBackend::ensureKindRegistered(types::bus_kind_t kind, KindRegistrarFn registrar)
+result_t<void> LocalBackend::ensureKindRegistered(types::bus_kind_t kind, KindRegistrationAxis axis,
+                                                  KindRegistrarFn registrar)
 {
+    const uint8_t bit = static_cast<uint8_t>(axis);
+    if (bit == 0u || (bit & static_cast<uint8_t>(bit - 1u)) != 0u) {
+        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
+    }
     if (registrar == nullptr) {
         return {};
     }
     auto& slot = _slots[kindIndex(kind)];
-    if (slot.registration_attempted.load(std::memory_order_acquire)) {
+    if ((slot.registered_axes.load(std::memory_order_acquire) & bit) != 0u) {
         return {};
     }
     auto locked = _registration_mutex.lock(types::TIMEOUT_FOREVER);
@@ -77,13 +82,15 @@ result_t<void> LocalBackend::ensureKindRegistered(types::bus_kind_t kind, KindRe
         return lhal::v2::make_unexpected(locked.error());
     }
     result_t<void> result{};
-    if (!slot.registration_attempted.load(std::memory_order_relaxed)) {
+    const uint8_t current = slot.registered_axes.load(std::memory_order_relaxed);
+    if ((current & bit) == 0u) {
         result = registrar(*this);
         if (result.has_value()) {
             // Latch only a successful run: a failed registrar (OOM) leaves
-            // the slot unlatched so a later use can retry once memory is
-            // available, instead of freezing the kind as NOT_IMPLEMENTED.
-            slot.registration_attempted.store(true, std::memory_order_release);
+            // this axis bit unset so a later use can retry once memory is
+            // available, while keeping other latched axes intact.
+            const uint8_t updated = slot.registered_axes.load(std::memory_order_relaxed);
+            slot.registered_axes.store(static_cast<uint8_t>(updated | bit), std::memory_order_release);
         }
     }
     auto unlocked = _registration_mutex.unlock();
@@ -234,6 +241,11 @@ result_t<int8_t> LocalBackend::claimController(types::bus_kind_t kind, const typ
     auto* core = slot.adapter->allocationCore();
     if (!core) {
         return lhal::v2::make_unexpected(error::error_t::NOT_IMPLEMENTED);
+    }
+    // As in commitBuses: id 0 is the one direct registry users share, and a
+    // claim reads the live buses of its domain too.
+    if (ownerDomainId() == 0) {
+        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
     }
     return core->claimController(intent);
 }

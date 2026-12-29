@@ -227,6 +227,13 @@ STOP
   SW 再初期化でも回復しない状態に陥りうる既知の制約もある — 詳細・実用推奨は
   [i2c_slave.md](i2c_slave.md) §backend 実装参照。
 
+### 通常転送の NACK
+
+NACK は `I2C_NO_ACK` とする。ただし ESP-IDF 5.x の gen5 driver は、通常の転送の NACK・SCL timeout・
+アービトレーション喪失を同じ `ESP_ERR_INVALID_STATE` で返すため、`I2C_BUS_ERROR` とし、バスの回復
+(所有バスは再構築) も行う。ESP-IDF 6.0 以降は NACK を区別でき、`I2C_NO_ACK` になる。
+デバイスの有無を確かめるときは、どの版でも `I2C_NO_ACK` を返す `probe()` を使う。
+
 ### probe path
 
 `IBus::transfer` の契約として:
@@ -245,6 +252,7 @@ accessorの `stall_limit` はこの独立probeには適用しない。一方、�
 明示 `stall_limit` の契約を保つ。vendor probeを内部利用するなら、その固定Hと比較する。
 設定可能な backend の独立probeは、省略時と同じ既定値を実効上限までに制限して使う。
 ESP-IDF gen5と新ドライバを使うArduino-ESP32のprobeはSDKの固定20000 us設定を使う (SoCのregister幅による切捨ても含む)。
+ESP-IDF gen5のprobeは周波数も100 kHz固定で、指定した周波数を使わない。
 
 副作用なしの probe (`ADDR|W` + ACK 確認) を打てない controller が存在する (DesignWare 系
 = RP2040 等はゼロ長 write を発行できない)。そのような backend は probe を `UNSUPPORTED` で
@@ -463,30 +471,30 @@ public:
     [[nodiscard]] result_t<size_t> read(uint8_t* dst, size_t len);
 
     // register sugar: アドレス幅は register_address_bytes (config) が単一の決定源。
-    // reg は値 (任意の整数。0x00 リテラルも uint8_t/uint16_t 定数も可) で、型は幅に無関係。
-    result_t<size_t> writeRegister(int reg, data::ConstDataSpan value);
-    result_t<size_t> writeRegister(int reg, const uint8_t* src, size_t len);  // raw pointer
-    [[nodiscard]] result_t<size_t> readRegister(int reg, data::DataSpan dst);
-    [[nodiscard]] result_t<size_t> readRegister(int reg, uint8_t* dst, size_t len);       // raw pointer
+    // reg は値 (0x00 リテラルも uint8_t/uint16_t 定数も可) で、型は幅に無関係。幅を超える値と負数は INVALID_ARGUMENT。
+    result_t<size_t> writeRegister(uint32_t reg, data::ConstDataSpan value);
+    result_t<size_t> writeRegister(uint32_t reg, const uint8_t* src, size_t len);  // raw pointer
+    [[nodiscard]] result_t<size_t> readRegister(uint32_t reg, data::DataSpan dst);
+    [[nodiscard]] result_t<size_t> readRegister(uint32_t reg, uint8_t* dst, size_t len);       // raw pointer
     // 基本形 (canonical): register + Source/Sink で len バイトを授受。
-    result_t<size_t> writeRegister(int reg, data::Source& src, size_t len);
-    [[nodiscard]] result_t<size_t> readRegister(int reg, data::Sink& dst, size_t len);
+    result_t<size_t> writeRegister(uint32_t reg, data::Source& src, size_t len);
+    [[nodiscard]] result_t<size_t> readRegister(uint32_t reg, data::Sink& dst, size_t len);
 
     template <typename... Explicit, typename Value, std::enable_if_t<sizeof...(Explicit) == 0, int> = 0>
-    result_t<size_t> writeRegister8(int reg, Value value);
-    [[nodiscard]] result_t<uint8_t> readRegister8(int reg);
+    result_t<size_t> writeRegister8(uint32_t reg, Value value);
+    [[nodiscard]] result_t<uint8_t> readRegister8(uint32_t reg);
     template <typename... Explicit, typename Value, std::enable_if_t<sizeof...(Explicit) == 0, int> = 0>
-    result_t<size_t> writeRegister16BE(int reg, Value value);
-    [[nodiscard]] result_t<uint16_t> readRegister16BE(int reg);
+    result_t<size_t> writeRegister16BE(uint32_t reg, Value value);
+    [[nodiscard]] result_t<uint16_t> readRegister16BE(uint32_t reg);
     template <typename... Explicit, typename Value, std::enable_if_t<sizeof...(Explicit) == 0, int> = 0>
-    result_t<size_t> writeRegister16LE(int reg, Value value);
-    [[nodiscard]] result_t<uint16_t> readRegister16LE(int reg);
+    result_t<size_t> writeRegister16LE(uint32_t reg, Value value);
+    [[nodiscard]] result_t<uint16_t> readRegister16LE(uint32_t reg);
     template <typename... Explicit, typename Value, std::enable_if_t<sizeof...(Explicit) == 0, int> = 0>
-    result_t<size_t> writeRegister32BE(int reg, Value value);
-    [[nodiscard]] result_t<uint32_t> readRegister32BE(int reg);
+    result_t<size_t> writeRegister32BE(uint32_t reg, Value value);
+    [[nodiscard]] result_t<uint32_t> readRegister32BE(uint32_t reg);
     template <typename... Explicit, typename Value, std::enable_if_t<sizeof...(Explicit) == 0, int> = 0>
-    result_t<size_t> writeRegister32LE(int reg, Value value);
-    [[nodiscard]] result_t<uint32_t> readRegister32LE(int reg);
+    result_t<size_t> writeRegister32LE(uint32_t reg, Value value);
+    [[nodiscard]] result_t<uint32_t> readRegister32LE(uint32_t reg);
 
     result_t<void> probe();
 
@@ -571,7 +579,7 @@ software I2C を高め (例: 2MHz) に設定しても、wire 実測は pull-up �
 
 I2C slave はmaster体系と相似のBus型 (`ISlaveBus` / `SlaveBus_<variant>` / `SlaveBusConfig`) と、
 caller-owned queueを持つ正準`SlaveAccessor`と、register deviceを表現する`SlaveRegMapAccessor`で提供する。
-`beginAccess/endAccess`が外部受付期間、Access外でも使える
+`startListening/stopListening`が外部受付期間、受付の外でも使える
 `read/write`がRX drain/TX preloadを表す。frame/segment、queue、backend capabilityの詳細は
 [i2c_slave.md](i2c_slave.md)を参照する。
 
@@ -583,14 +591,14 @@ caller-owned queueを持つ正準`SlaveAccessor`と、register deviceを表現�
 
 ESP-IDF gen5 I2C master backend (`driver/i2c_master.h`) は `freq == 0` とアドレス範囲外を driver 呼び出し前に `INVALID_ARGUMENT` とする。範囲内の10-bit addressは、SoCが対応する通常transferだけdevice config経由で扱う。非対応SoCと10-bit probeは `UNSUPPORTED` とする。
 
-通常 transfer は `i2c_master_bus_add_device` で得た device handle を Bus 内に保持し、同じ address / frequency / address bit length / SCL wait 設定の連続アクセスでは再利用する。 `probe()` は scan 用の軽量経路として `i2c_master_probe` を直接使い、device handle cache とは独立させる。 設定が変わった場合や`closeBackend()`ではcached deviceを外してからbus handleを終了する。
+通常 transfer は `i2c_master_bus_add_device` で得た device handle を Bus 内に保持し、同じ address / frequency / address bit length / SCL wait 設定の連続アクセスでは再利用する。 `probe()` は scan 用の経路として `i2c_master_probe` を直接使う。SDK がこの関数の SCL を 100 kHz に固定しているため、指定した周波数は反映されない。probe の前に cached device を外すので、次の通常 transfer は device handle を作り直す。 設定が変わった場合や`closeBackend()`ではcached deviceを外してからbus handleを終了する。
 
 `driver/i2c_master.h` が無く `driver/i2c.h` がある ESP-IDF 世代では gen4 master backend (`driver/i2c.h`) を使う。これは Arduino-ESP32 2.x 系のように SPI master driver はあるが gen5 I2C master driver は無い環境で、ESP-IDF I2C variant を明示利用できるようにするためである。 gen4 backend は 7-bit address の master transfer / probe を対象とし、10-bit address は driver 呼び出し前に `UNSUPPORTED` とする。
 
 gen4 は SDK に無限のタスク待ちを渡し、SDK 自身の割り込み監視とSCL停止タイマを使う。
 gen5 のSDK引数は停止回数、SCLの実効停止上限、線上時間、固定余白から計算する。両者とも線の停止値を共有バスの確保待ちと分離する。
 
-master の SCL クロック (`MasterAccessConfig::freq`) は、ESP ターゲットでフェールセーフ上限 (`M5HAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ`、`hal/v2/i2c/master_clock_limit.hpp`) に**クランプ**する。これは spec / バス品質の制限ではなく、過大なクロックで I2C master ペリフェラルが**異常動作** (波形停止・ライン張り付き) に陥り利用者をデバッグ沼に陥れることを防ぐ安全弁である (弱い pull-up による通信不能は利用者の配線責務であり対象外)。上限超過は**エラーにせず最も近い設定可能クロックに丸める** (利用者が上限値を知らなくても「最速を設定」が機能する)。gen4 / gen5 / Arduino-on-ESP の各 master backend に適用し、超過時は `M5HAL_LOGW` を出す (借用 Wire は Access ごとに周波数を設定する)。既定はクロスターゲット保守値で、HW 実測済みは ESP32 classic のみ (~1.25MHz 動作 / 1.3MHz で異常動作)。非 ESP ターゲット (software bit-bang は守るべきペリフェラルが無い / 他コアへの Arduino port) は上限 0 = 無効で、`M5HAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ` で上書きできる。
+master の SCL クロック (`MasterAccessConfig::freq`) は、ESP ターゲットでフェールセーフ上限 (`M5HAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ`、`lhal/v2/hal/i2c/master_clock_limit.hpp`) に**クランプ**する。これは spec / バス品質の制限ではなく、過大なクロックで I2C master ペリフェラルが**異常動作** (波形停止・ライン張り付き) に陥り利用者をデバッグ沼に陥れることを防ぐ安全弁である (弱い pull-up による通信不能は利用者の配線責務であり対象外)。上限超過は**エラーにせず最も近い設定可能クロックに丸める** (利用者が上限値を知らなくても「最速を設定」が機能する)。gen4 / gen5 / Arduino-on-ESP の各 master backend に適用し、超過時は `M5HAL_LOGW` を出す (借用 Wire は Access ごとに周波数を設定する)。既定はクロスターゲット保守値で、HW 実測済みは ESP32 classic のみ (~1.25MHz 動作 / 1.3MHz で異常動作)。非 ESP ターゲット (software bit-bang は守るべきペリフェラルが無い / 他コアへの Arduino port) は上限 0 = 無効で、`M5HAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ` で上書きできる。
 
 ## RAII (ScopedAccess) との組み合わせ
 

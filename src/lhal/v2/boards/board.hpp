@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: MIT
+#pragma once
+#include <lhal/v2/hal/display/backlight.hpp>
+#include <lhal_if/v2/image/display.hpp>
+#include <lhal_if/v2/input/touch.hpp>
+#include <cstddef>
+#include <cstdint>
+
+namespace lhal::v2::boards {
+enum class ProbeResult : uint8_t { NoMatch, Match, Indeterminate };
+// Ok and a succeeded board begin() indicate platform initialization only.
+// Check displayCount(), panelState() and touchState() for device availability.
+// The supplied Hal must outlive the board or remain alive until end().
+enum class AutoDetectStatus : uint8_t { NotRun, Ok, NotFound, Ambiguous, Indeterminate, InitFailed };
+
+template <class... Boards>
+struct BoardList {};
+namespace detail {
+template <class... Lists>
+struct Join;
+template <class... B>
+struct Join<BoardList<B...>> {
+    using type = BoardList<B...>;
+};
+template <class... A, class... B, class... Rest>
+struct Join<BoardList<A...>, BoardList<B...>, Rest...> : Join<BoardList<A..., B...>, Rest...> {};
+}  // namespace detail
+template <class... Lists>
+using ConcatBoardLists = typename detail::Join<BoardList<>, Lists...>::type;
+
+enum class SlotState : uint8_t { NotStarted, Failed, Ready };
+
+/// Numeric board identifier matching canonical M5Stack board IDs (0 = unknown).
+using BoardId                            = uint16_t;
+inline constexpr BoardId kBoardIdUnknown = 0u;
+
+enum class PmicKind : uint8_t { Unknown = 0, Axp192, Axp2101, Pm1 };
+/// `Ili9342Default` covers ILI9342 panels that did not respond to the E read-back key.
+enum class PanelKind : uint8_t { Unknown = 0, Ili9342Default, Ili9342E, St7102, Co5300 };
+
+// Each supported board has one panel, one optional backlight, and one optional touch controller.
+// Slot diagnostics remain available even if discovery omits a device.
+class BoardDevices {
+public:
+    BoardId boardId() const noexcept
+    {
+        return board_id_;
+    }
+    PmicKind pmicKind() const noexcept
+    {
+        return pmic_kind_;
+    }
+    PanelKind panelKind() const noexcept
+    {
+        return panel_kind_;
+    }
+    size_t displayCount() const noexcept
+    {
+        return display_.valid() ? 1 : 0;
+    }
+    lhal_if::v2::DisplayHandle display(size_t i) const noexcept
+    {
+        return i == 0 ? display_ : lhal_if::v2::DisplayHandle{};
+    }
+    size_t backlightCount() const noexcept
+    {
+        return backlight_.valid() ? 1 : 0;
+    }
+    display::BacklightHandle backlight(size_t i) const noexcept
+    {
+        return i == 0 ? backlight_ : display::BacklightHandle{};
+    }
+    display::BacklightHandle backlightForDisplay(size_t i) const noexcept
+    {
+        return (i == 0 && display_.valid()) ? backlight_ : display::BacklightHandle{};
+    }
+    size_t touchCount() const noexcept
+    {
+        return touch_handle_.valid() ? 1 : 0;
+    }
+    lhal_if::v2::TouchHandle touch(size_t i) const noexcept
+    {
+        return i == 0 ? touch_handle_ : lhal_if::v2::TouchHandle{};
+    }
+    // The index k in touch(k) is not guaranteed to match a display index.
+    // Use touchForDisplay(i) to get the primary touch input for display(i),
+    // or an invalid handle if either is unavailable.
+    lhal_if::v2::TouchHandle touchForDisplay(size_t i) const noexcept
+    {
+        return (i == 0 && display_.valid()) ? touch_handle_ : lhal_if::v2::TouchHandle{};
+    }
+    SlotState panelState() const noexcept
+    {
+        return panel_state_;
+    }
+    SlotState touchState() const noexcept
+    {
+        return touch_state_;
+    }
+    const char* lastError() const noexcept
+    {
+        return last_error_;
+    }
+
+protected:
+    BoardId board_id_     = kBoardIdUnknown;
+    PmicKind pmic_kind_   = PmicKind::Unknown;
+    PanelKind panel_kind_ = PanelKind::Unknown;
+    lhal_if::v2::DisplayHandle display_{};
+    display::BacklightHandle backlight_{};
+    lhal_if::v2::TouchHandle touch_handle_{};
+    SlotState panel_state_ = SlotState::NotStarted;
+    SlotState touch_state_ = SlotState::NotStarted;
+    char last_error_[128]{};
+};
+}  // namespace lhal::v2::boards

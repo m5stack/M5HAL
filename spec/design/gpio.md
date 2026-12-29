@@ -7,7 +7,11 @@ M5HAL v2 の GPIO 抽象は `Pin`、 `IPort`、 `IGPIO`、 `GPIOGroup` で構成
 ## caller 向け entry point
 
 ```cpp
-// Pin 取得 (唯一の path)
+// 最初に一度 begin() する。slot 0 (接続先デバイスのピン) は begin() で登録される
+auto begun = m5::hal::v2::M5_Hal.begin();
+if (!begun.has_value()) { /* begun.error() を報告 */ return; }
+
+// Pin 取得 (唯一の path)。有効と分かっている番号に使う
 m5::hal::v2::gpio::Pin pin = m5::hal::v2::M5_Hal.Gpio.getPin(gpio_num);
 
 // checked variant (外部入力 / 起動時構成依存など valid か不明な場合)
@@ -16,8 +20,12 @@ auto result = m5::hal::v2::M5_Hal.Gpio.tryGetPin(gpio_num);
 // 独立local domain
 m5::hal::v2::ResourceDomain domain;
 m5::hal::v2::Hal hal{domain};
+auto isolated_begun = hal.begin();
 auto isolated = hal.Gpio.tryGetPin(gpio_num);
 ```
+
+`begin()` の前の `getPin()` は、リリースビルドでもプログラムを止める (`abort`)。有効か分からない番号や、
+`begin()` の成否に依存する経路では `tryGetPin()` を使う (`begin()` 前は `NOT_CONNECTED` を返す)。
 
 - `M5_Hal.Gpio` はdefault domainの`GPIOGroup`。任意の`Hal`では`hal.Gpio`、domain直接参照は
   `domain.gpio()`を使い、各instanceがMCU + expanderを統合する
@@ -40,10 +48,10 @@ auto isolated = hal.Gpio.tryGetPin(gpio_num);
 
 | 型 | 役割 | 配置 |
 |---|---|---|
-| `Pin` | 単一 pin 操作の値型 facade (`IPort*` + encoded_num) | `hal/v2/gpio/port.hpp` |
-| `IPort` | bank-level GPIO 操作 (write/read/setMode、 encoded hook を抱える) | `hal/v2/gpio/port.hpp` |
-| `IGPIO` | IPort のコンテナ + dispatch + Pin factory | `hal/v2/gpio/gpio.hpp` |
-| `GPIOGroup` | MCU + expander 統合 (グローバル resolver、 IGPIO とは独立、 virtual なし単一実装) | `hal/v2/gpio/group.hpp` |
+| `Pin` | 単一 pin 操作の値型 facade (`IPort*` + encoded_num) | `lhal/v2/hal/gpio/port.hpp` |
+| `IPort` | bank-level GPIO 操作 (write/read/setMode、 encoded hook を抱える) | `lhal/v2/hal/gpio/port.hpp` |
+| `IGPIO` | IPort のコンテナ + dispatch + Pin factory | `lhal/v2/hal/gpio/gpio.hpp` |
+| `GPIOGroup` | MCU + expander 統合 (グローバル resolver、 IGPIO とは独立、 variant 非依存の単一実装。 `service::IService` を private 継承する) | `lhal/v2/hal/gpio/group.hpp` |
 
 ## Pin (値型 facade)
 
@@ -110,6 +118,10 @@ public:
     // Pin factory
     Pin getPin(types::gpio_local_pin_t pin_index);
 
+    // 32 本単位の一括操作。bit は `local_pin & 31`。同じ bit を両方に指定すると set が勝つ
+    [[nodiscard]] uint32_t readPort();
+    void writePort(uint32_t set_mask, uint32_t clear_mask);
+
 protected:
     // encoded hook (variant が override 必須)
     virtual void _writePinEncoded(uint32_t encoded_num, bool v) = 0;
@@ -119,6 +131,10 @@ protected:
     // 高速 path (default = _writePinEncoded に dispatch、 variant 任意 override)
     virtual void _writePinEncodedHigh(uint32_t encoded_num);
     virtual void _writePinEncodedLow(uint32_t encoded_num);
+
+    // 一括操作 (default = 読みは 0、書きは何もしない)
+    virtual uint32_t _readPortAll();
+    virtual void _writePortMasked(uint32_t set_mask, uint32_t clear_mask);
 
     // 変換 API
     virtual types::gpio_local_pin_t _toLocalPin(uint32_t encoded_num) const  = 0;
@@ -136,6 +152,9 @@ protected:
 - **public API は gpio_local_pin_t 受け、 内部で encoded 変換** — `_fromLocalPin(pin_index)` を呼んでから encoded hook へ dispatch
 - **invalid pin_index は assert で debug 即死、 release UB** — `_fromLocalPin` 実装の責務 (`expected` で wrap しない)。 IGPIO 内 local pin 空間の一部だけを担う Port (複数 bank 構成や base 付き Port) では、 **自 Port に所属しない pin_index も invalid** として assert する (他 bank の pin が bit 折り返しで自 bank へ alias する事故の防止)
 - **`writeHigh` / `writeLow` 高速 path** — default 実装は `_writePinEncoded(encoded, true/false)` に委譲し、 variant は override できる
+- **一括操作に対応する variant** — ESP32 family の platform variant、remote、stub。`arduino` / `espidf` の framework variant は
+  一括操作を持たず、`readPort()` は 0 を返し `writePort()` は何もしない。このため、これらが選ばれる構成 (ESP32 以外の Arduino core など) では
+  poll による `watch` も変化を検出しない。ピン単位の読み書きは使える
 - **Pin factory** — `getPin(pin_index)` 経由でのみ Pin 値型を発行。 `_fromLocalPin` で encoded 化し、 `Pin{this, encoded}` の private ctor (`IPort` が friend) を呼ぶ
 - **protected non-virtual dtor** — `delete (IPort*)` を許可しない
 
@@ -315,10 +334,10 @@ private:
 
 ### 構造
 
-- **virtual なし単一実装** — variant 非依存の共通ロジック (slot → IGPIO* dispatch) を 1 class に集約する
+- **variant 非依存の単一実装** — 共通ロジック (slot → IGPIO* dispatch) を 1 class に集約する。派生させる virtual な口は持たないが、watcher の配送のために `service::IService` を private 継承する
 - **`IGPIO` とは独立** — IGPIO はローカル空間、 GPIOGroup はグローバル resolver を担う
 - **最大 `kMaxEntries`(=16) エントリの密配列** — slot 番号空間 0〜127 (`kSlotCount = 128`) を維持しつつ物理 storage は密配列で持つ (sparse key / dense storage)。 128 全 slot を物理確保する疎配列ではなくメモリ削減を優先
-- **MCU GPIO は ctor で slot 0 に load**
+- **slot 0 は `Hal::begin()` が登録する** — 接続先デバイス (ローカルの MCU または remote の相手) の GPIO を `Hal::begin()` が slot 0 へ入れ、`Hal::end()` が外す。それまで slot 0 は空。`Hal` を使わない単体利用に限り `GPIOGroup(const IGPIO*)` の ctor で最初から入れられる
 - **slot の `IGPIO*` は `const IGPIO*`**
 - **watcher API** — `bindServiceRunner` で service runner に接続し、`setWatchSink` / `watch` / `unwatch` / `clearWatchers` / `notifyPinStateChanged` で GPIO 変化通知を扱う (§watcher API 参照)。remote GPIO push event はこの watch 基盤を使う
 - **deny mask** — `setDenyMask(slot, port_index, mask)` がGPIOGroupの対応範囲であるlogical port 0/1の禁止bitを登録する。存在しないportまたはport 2以降は`INVALID_ARGUMENT`。`isValid` / `tryGetPin`、watch、port一括操作は`IGPIO::locatePin()`と同じmappingでdeny bitを公開不可 pinとして扱う
@@ -372,6 +391,8 @@ private:
   で失敗した場合の状態は決定的 — sink 未登録・poll service 未登録。差し替えの失敗でも
   旧 sink は復元されない (旧 service は解除済みで、再登録が同様に失敗しうるため復元は
   保証できない)。呼び出し側はリトライ可
+- **poll 中のロック**: poll pass は登録表の mutex を持ったまま各 port を読み、sink を呼ぶ (走査中に登録が変わらないことを
+  保証するため)。sink の中からの `addGPIO` / `removeGPIO` は `INVALID_STATE` で拒否する
 - **`unwatch` は in-flight 完了を待たない**: 呼び出しが戻った直後にも、当該ピンの飛行中
   イベントが 1 回届きうる (待つのは sink 解除のみ)
 - **監視可能 pin はlogical port 0/1**: `locatePin()`がそれ以外のportへ写像するpin、またはdeny mask対象pin

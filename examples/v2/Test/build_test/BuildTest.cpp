@@ -50,7 +50,17 @@ static void checkDisplay()
             m5hal::display::SpiDisplay disp;
             (void)disp.begin(bus.value(), cfg);
             m5hal::display::DisplayHandle h = disp.handle();
-            (void)h;
+            m5hal::display::ImageConstView image{};
+            {
+                ::lhal_if::v2::DisplayAccessGuard scope{h};
+                if (scope.ok()) {
+                    (void)h.fillRect(lhal_if_v2_image_rect_t{0, 0, 8, 8}, 0u);
+                    (void)h.writeRect(0, 0, image);
+                }
+                (void)scope.finish();
+            }
+            (void)h.beginAccess();
+            (void)h.endAccess();
             disp.end();
         }
     }

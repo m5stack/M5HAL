@@ -6,7 +6,7 @@
 #include "support/bus_handle_peek.hpp"
 #include "support/gtest_watchdog.hpp"
 #include <M5HAL_v2.hpp>
-#include "lhal/v2/variants/frameworks/arduino/hal/i2c/begin_result.hpp"
+#include "lhal/v2/variants/frameworks/arduino/detail/begin_result.hpp"
 #include "lhal/v2/variants/frameworks/espidf/hal/i2c/master_stall_limit.hpp"
 
 #include <cstdint>
@@ -55,14 +55,14 @@ namespace {
 TEST(ArduinoI2CBeginResult, VoidReturnHasNoFailureSignal)
 {
     bool called = false;
-    EXPECT_TRUE(lhal::v2::i2c::wire_begin_detail::invokeWireBegin([&] { called = true; }));
+    EXPECT_TRUE(lhal::v2::variants::frameworks::arduino::detail::invokeBegin([&] { called = true; }));
     EXPECT_TRUE(called);
 }
 
 TEST(ArduinoI2CBeginResult, BoolReturnPropagatesSuccessAndFailure)
 {
-    EXPECT_TRUE(lhal::v2::i2c::wire_begin_detail::invokeWireBegin([] { return true; }));
-    EXPECT_FALSE(lhal::v2::i2c::wire_begin_detail::invokeWireBegin([] { return false; }));
+    EXPECT_TRUE(lhal::v2::variants::frameworks::arduino::detail::invokeBegin([] { return true; }));
+    EXPECT_FALSE(lhal::v2::variants::frameworks::arduino::detail::invokeBegin([] { return false; }));
 }
 
 namespace bus   = lhal::v2::bus;
@@ -89,8 +89,9 @@ protected:
         return bus::CloseOutcome::success();
     }
 
-    result_t<void> transferBackend(bus::OperationContext<i2c::MasterAccessConfig>& context, const i2c::TransferDesc&,
-                                   data::Source*, size_t, data::Sink*, size_t) override
+    result_t<void> transferBackend(bus::OperationContext<i2c::MasterAccessConfig>& context,
+                                   const i2c::TransferDesc& desc, data::Source* src, size_t, data::Sink* dst,
+                                   size_t) override
     {
         auto result = [&]() -> result_t<void> {
             if (fail_transfer) {
@@ -98,6 +99,22 @@ protected:
             }
             context.runtime.ending = bus::EndState::Released;
             ++transfer_calls;
+            if (register_io) {
+                (dst ? read_desc : write_desc) = desc;
+                if (dst) {
+                    auto buffer = dst->reserve(1);
+                    if (!buffer.has_value()) return lhal::v2::make_unexpected(buffer.error());
+                    buffer->data[0] = 0xA5;
+                    totals          = {0, 1};
+                    return dst->commit(1);
+                }
+                if (fail_write) return lhal::v2::make_unexpected(error::error_t::I2C_NO_ACK);
+                auto buffer = src->peek(1);
+                if (!buffer.has_value()) return lhal::v2::make_unexpected(buffer.error());
+                written_byte = buffer->data[0];
+                totals       = {1, 0};
+                return src->advance(1);
+            }
             return {};
         }();
         context.runtime.ending =
@@ -144,6 +161,10 @@ protected:
     }
 
 public:
+    i2c::TransferDesc read_desc{}, write_desc{};
+    bool register_io             = false;
+    bool fail_write              = false;
+    uint8_t written_byte         = 0;
     bool fail_transfer           = false;
     bool fail_wait               = false;
     bool fail_begin              = false;
@@ -362,6 +383,156 @@ TEST(I2CMasterAccessor, PreflightRejectionDoesNotPoisonTheAccess)
     EXPECT_TRUE(accessor.endAccess().has_value());
 }
 
+TEST(I2CMasterAccessor, OutOfRangeAddressIsRejectedBeforeAnyBackend)
+{
+    const uint8_t byte[] = {0x12};
+    const data::ConstDataSpan tx{byte, sizeof(byte)};
+    struct Case {
+        uint16_t address;
+        bool ten_bit;
+        bool accepted;
+    };
+    for (const Case c :
+         {Case{0x7F, false, true}, Case{0x80, false, false}, Case{0x3FF, true, true}, Case{0x400, true, false}}) {
+        FakeI2cBus bus;
+        i2c::MasterAccessor accessor{bus, i2c::MasterAccessConfig{}.setAddress(c.address).setAddressIs10Bit(c.ten_bit)};
+        auto begun = accessor.beginAccess(::lhal::v2::bus::WaitFor::ms(1000));
+        ASSERT_TRUE(begun.has_value()) << error::toString(begun.error());
+        auto transferred = accessor.transfer(i2c::TransferDesc{}, tx, data::DataSpan{});
+        EXPECT_EQ(lhal_test_support::resultCompleted(transferred), c.accepted) << c.address;
+        if (!c.accepted) {
+            EXPECT_EQ(lhal_test_support::resultError(transferred), error::error_t::INVALID_ARGUMENT) << c.address;
+        }
+        EXPECT_EQ(bus.transfer_calls, c.accepted ? 1u : 0u) << c.address;
+        EXPECT_TRUE(accessor.endAccess().has_value());
+    }
+}
+
+TEST(I2CMasterAccessor, RegisterAddressIsRangeCheckedAsAnUnsignedValue)
+{
+    const uint8_t byte[] = {0x12};
+    const data::ConstDataSpan value{byte, sizeof(byte)};
+    {
+        FakeI2cBus bus;
+        i2c::MasterAccessor wide{bus, i2c::MasterAccessConfig{}.setAddress(0x50).setRegisterAddressBytes(2).setLockWait(
+                                          ::lhal::v2::bus::WaitFor::ms(1000))};
+        // The upper half of a 2-byte register map stays reachable where `int` is 16 bits wide.
+        EXPECT_TRUE(wide.writeRegister(0x8000, value).has_value());
+        EXPECT_TRUE(wide.writeRegister(0xFFFF, value).has_value());
+        EXPECT_EQ(bus.transfer_calls, 2u);
+        auto too_wide = wide.writeRegister(0x10000, value);
+        ASSERT_FALSE(too_wide.has_value());
+        EXPECT_EQ(too_wide.error(), error::error_t::INVALID_ARGUMENT);
+        const int negative_reg = -1;
+        auto negative          = wide.readRegister8(static_cast<uint32_t>(negative_reg));
+        ASSERT_FALSE(negative.has_value());
+        EXPECT_EQ(negative.error(), error::error_t::INVALID_ARGUMENT);
+        EXPECT_EQ(bus.transfer_calls, 2u);
+    }
+    {
+        FakeI2cBus bus;
+        i2c::MasterAccessor narrow{
+            bus, i2c::MasterAccessConfig{}.setAddress(0x50).setLockWait(::lhal::v2::bus::WaitFor::ms(1000))};
+        EXPECT_TRUE(narrow.writeRegister(0xFF, value).has_value());
+        auto too_wide = narrow.writeRegister(0x100, value);
+        ASSERT_FALSE(too_wide.has_value());
+        EXPECT_EQ(too_wide.error(), error::error_t::INVALID_ARGUMENT);
+        EXPECT_EQ(bus.transfer_calls, 1u);
+    }
+}
+
+TEST(I2CMasterAccessor, ModifyRegisterBorrowsOrOwnsOneAccess)
+{
+    for (bool borrowed : {false, true}) {
+        FakeI2cBus bus;
+        bus.register_io = true;
+        i2c::MasterAccessor accessor{bus, i2c::MasterAccessConfig{}};
+        if (borrowed) ASSERT_TRUE(accessor.beginAccess().has_value());
+        ASSERT_TRUE(accessor.modifyRegister8(0x12, 0x0F, 0x42).has_value());
+        for (const auto& desc : {bus.read_desc, bus.write_desc}) {
+            EXPECT_EQ(desc.prefix_len, 1u);
+            EXPECT_EQ(desc.prefix[0], 0x12u);
+        }
+        EXPECT_EQ(bus.written_byte, 0xE2);
+        EXPECT_EQ(bus.transfer_calls, 2u);
+        EXPECT_EQ(bus.begin_calls, 1u);
+        EXPECT_EQ(bus.end_calls, borrowed ? 0u : 1u);
+        EXPECT_EQ(accessor.inAccess(), borrowed);
+        if (borrowed) EXPECT_TRUE(accessor.endAccess().has_value());
+    }
+}
+
+TEST(I2CMasterAccessor, ModifyRegisterUsesConfiguredAddressWidth)
+{
+    FakeI2cBus bus;
+    bus.register_io = true;
+    i2c::MasterAccessor narrow{bus, i2c::MasterAccessConfig{}.setRegisterAddressBytes(1)};
+    auto invalid = narrow.modifyRegister8(0x0100u, 0xFF, 0);
+    ASSERT_FALSE(invalid.has_value());
+    EXPECT_EQ(invalid.error(), error::error_t::INVALID_ARGUMENT);
+    EXPECT_EQ(bus.transfer_calls, 0u);
+    EXPECT_FALSE(narrow.inAccess());
+
+    i2c::MasterAccessor wide{bus, i2c::MasterAccessConfig{}.setRegisterAddressBytes(2)};
+    ASSERT_TRUE(wide.modifyRegister8(0x0123u, 0x0F, 0x42).has_value());
+    EXPECT_EQ(bus.transfer_calls, 2u);
+    for (const auto& desc : {bus.read_desc, bus.write_desc}) {
+        EXPECT_EQ(desc.prefix_len, 2u);
+        EXPECT_EQ(desc.prefix[0], 0x01u);
+        EXPECT_EQ(desc.prefix[1], 0x23u);
+    }
+}
+
+TEST(I2CMasterAccessor, ModifyRegisterLeavesBorrowedAccessOpenAfterIoFailure)
+{
+    for (bool fail_read : {false, true}) {
+        FakeI2cBus bus;
+        bus.register_io = true;
+        bus.fail_wait   = fail_read;
+        bus.fail_write  = !fail_read;
+        i2c::MasterAccessor accessor{bus, i2c::MasterAccessConfig{}};
+        ASSERT_TRUE(accessor.beginAccess().has_value());
+        auto result = accessor.modifyRegister8(0x12, 0x0F, 0x42);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error(), error::error_t::I2C_NO_ACK);
+        EXPECT_EQ(bus.transfer_calls, fail_read ? 1u : 2u);
+        EXPECT_EQ(bus.end_calls, 0u);
+        EXPECT_TRUE(accessor.inAccess());
+        (void)accessor.endAccess();
+    }
+}
+
+TEST(I2CMasterAccessor, ModifyRegisterStopsAfterBeginFailure)
+{
+    FakeI2cBus bus;
+    bus.fail_begin = true;
+    i2c::MasterAccessor accessor{bus, i2c::MasterAccessConfig{}};
+    auto result = accessor.modifyRegister8(0x12, 0x0F, 0x42);
+    ASSERT_FALSE(result.has_value());
+    EXPECT_EQ(result.error(), error::error_t::IO_ERROR);
+    EXPECT_EQ(bus.begin_calls, 1u);
+    EXPECT_EQ(bus.transfer_calls, 0u);
+    EXPECT_EQ(bus.end_calls, 0u);
+}
+
+TEST(I2CMasterAccessor, ModifyRegisterPreservesFirstFailure)
+{
+    for (unsigned failure : {1u, 2u, 3u}) {
+        FakeI2cBus bus;
+        bus.register_io = true;
+        bus.fail_wait   = failure == 1u;
+        bus.fail_write  = failure == 2u;
+        bus.fail_end    = true;
+        i2c::MasterAccessor accessor{bus, i2c::MasterAccessConfig{}};
+        auto result = accessor.modifyRegister8(0x12, 0x0F, 0x42);
+        ASSERT_FALSE(result.has_value());
+        EXPECT_EQ(result.error(), failure == 3u ? error::error_t::IO_ERROR : error::error_t::I2C_NO_ACK);
+        EXPECT_EQ(bus.transfer_calls, failure == 1u ? 1u : 2u);
+        EXPECT_EQ(bus.end_calls, 1u);
+        EXPECT_FALSE(accessor.inAccess());
+    }
+}
+
 TEST(I2CMasterAccessor, InactiveSugarOpensAndClosesOneOperation)
 {
     FakeI2cBus bus;
@@ -474,8 +645,8 @@ static_assert(CanAdapt<result_t<void>>::value);
 static_assert(!HasWait<i2c::MasterAccessConfig>::value);
 static_assert(!HasWait<i2c::SlaveAccessConfig>::value);
 static_assert(!HasWait<lhal::v2::spi::SlaveAccessConfig>::value);
-static_assert(!std::is_constructible_v<bus::ScopedAccess<lhal::v2::spi::SpiSlaveAccessor>,
-                                       lhal::v2::spi::SpiSlaveAccessor&>);
+static_assert(
+    !std::is_constructible_v<bus::ScopedAccess<lhal::v2::spi::SpiSlaveAccessor>, lhal::v2::spi::SpiSlaveAccessor&>);
 
 TEST(BusEndResult, CombinesIndependentChannelFailures)
 {
@@ -1358,4 +1529,67 @@ TEST(BusDiagnostics, FacadeMirrorsBackendNameAndLiveEffectiveFrequency)
     ASSERT_TRUE(facade.close().has_value());
     EXPECT_STREQ(facade.backendName(), "unknown");
     EXPECT_EQ(facade.effectiveFrequency(), 0u);
+}
+
+TEST(I2cApiPrefixValidation, RejectsPrefixLenExceedingCapacityBeforeBackend)
+{
+    FakeI2cBus bus;
+    i2c::MasterAccessConfig cfg{};
+    cfg.address = 0x42;
+    cfg.freq    = 100000;
+    i2c::MasterAccessor dev{bus, cfg};
+
+    auto begun = dev.beginAccess(bus::WaitFor::ms(0));
+    ASSERT_TRUE(begun.has_value()) << error::toString(begun.error());
+
+    i2c::TransferDesc invalid_desc{};
+    invalid_desc.prefix_len = i2c::TransferDesc::PREFIX_CAPACITY + 1;
+    uint8_t payload[2]      = {0x11, 0x22};
+    auto rejected           = dev.transfer(invalid_desc, {payload, sizeof(payload)}, {});
+    ASSERT_FALSE(rejected.has_value());
+    EXPECT_EQ(rejected.error(), error::error_t::INVALID_ARGUMENT);
+    EXPECT_EQ(bus.transfer_calls, 0u);
+
+    i2c::TransferDesc max_desc{};
+    max_desc.prefix_len = i2c::TransferDesc::PREFIX_CAPACITY;
+    auto ok             = dev.transfer(max_desc, {payload, sizeof(payload)}, {});
+    ASSERT_TRUE(ok.has_value()) << error::toString(ok.error());
+    EXPECT_EQ(bus.transfer_calls, 1u);
+
+    EXPECT_TRUE(dev.endAccess().has_value());
+}
+
+TEST(I2cApiNullSpan, RejectsNonEmptyNullSpanInTransferAndSugar)
+{
+    FakeI2cBus bus;
+    i2c::MasterAccessConfig cfg{};
+    cfg.address = 0x42;
+    cfg.freq    = 100000;
+    i2c::MasterAccessor dev{bus, cfg};
+
+    // Outside Access: argument error precedes state check / lock acquisition.
+    auto t_tx = dev.transfer({}, data::ConstDataSpan{nullptr, 4}, {});
+    ASSERT_FALSE(t_tx.has_value());
+    EXPECT_EQ(t_tx.error(), error::error_t::INVALID_ARGUMENT);
+
+    auto t_rx = dev.transfer({}, {}, data::DataSpan{nullptr, 4});
+    ASSERT_FALSE(t_rx.has_value());
+    EXPECT_EQ(t_rx.error(), error::error_t::INVALID_ARGUMENT);
+
+    auto w = dev.write(data::ConstDataSpan{nullptr, 4});
+    ASSERT_FALSE(w.has_value());
+    EXPECT_EQ(w.error(), error::error_t::INVALID_ARGUMENT);
+
+    auto r = dev.read(data::DataSpan{nullptr, 4});
+    ASSERT_FALSE(r.has_value());
+    EXPECT_EQ(r.error(), error::error_t::INVALID_ARGUMENT);
+
+    auto wr = dev.writeRegister(0x10, data::ConstDataSpan{nullptr, 2});
+    ASSERT_FALSE(wr.has_value());
+    EXPECT_EQ(wr.error(), error::error_t::INVALID_ARGUMENT);
+
+    auto rr = dev.readRegister(0x10, data::DataSpan{nullptr, 2});
+    ASSERT_FALSE(rr.has_value());
+    EXPECT_EQ(rr.error(), error::error_t::INVALID_ARGUMENT);
+    EXPECT_EQ(bus.transfer_calls, 0u);
 }

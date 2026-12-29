@@ -20,7 +20,7 @@ M5HAL は M5 製品向けの HAL (ハードウェア抽象化レイヤ) です�
   ESP32 のみを宣言します。非 ESP core では library を source として取り込んで
   ください (例: Git 参照の `lib_deps`)。そこでの対応範囲はソース内の core
   allowlist が定義します。
-- ESP-IDF component として直接使う場合は ESP-IDF 5.0 以降が必要です。preview
+- ESP-IDF component として直接使う場合は ESP-IDF 5.1 以降が必要です。preview
   SoC はより新しい下限が必要です: esp32h21 は 5.5 以降、esp32h4 は 6.0 以降
   (compile 時の明示エラーで強制されます)。Arduino-ESP32 は、内部 SDK が
   ESP-IDF 4.4 の core 2.x も対応範囲です。
@@ -52,10 +52,6 @@ M5HAL は M5 製品向けの HAL (ハードウェア抽象化レイヤ) です�
   dependencies:
     m5stack/M5HAL: "*"
   ```
-
-  ESP-IDF 5.0 同梱の component manager は現在の manifest schema より古いため、
-  ESP-IDF 5.0 環境を有効化して
-  `python -m pip install --upgrade idf-component-manager` で更新してください。
 
 <!-- pair: quickstart -->
 ## v2 クイックスタート

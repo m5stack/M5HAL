@@ -8,6 +8,7 @@
 #define LHAL_V2_HAL_DISPLAY_SPI_PANEL_CONFIG_HPP_
 
 #include "../../../../lhal_if/v2/image/display.hpp"
+#include "backlight.hpp"
 #include "../gpio/group.hpp"
 #include "../memory/allocator.hpp"
 #include "../spi/spi.hpp"
@@ -17,6 +18,19 @@
 #include <cstdint>
 
 namespace lhal::v2::display {
+
+/// Window coordinate (CASET/RASET) caching policy inside an Access scope.
+/// Any value other than `PerAxis` disables caching.
+enum class WindowCache : uint8_t {
+    /// Always emit both CASET and RASET on every window. Safe default for panels
+    /// or custom `init_cmds` controllers that require full window setup every time.
+    Disabled = 0u,
+    /// Within an open Access scope, omit CASET or RASET independently when that
+    /// axis matches the previous window. Requires MIPI DCS controllers that retain
+    /// CASET/RASET and reset the address pointer to `(SC, SP)` on each RAMWR
+    /// (e.g. ILI9341 / ILI9342 / ST7789).
+    PerAxis = 1u,
+};
 
 /// Device-level configuration for a command-mode SPI LCD panel (MIPI DCS /
 /// ST7789 / ILI9342C / ILI9341 compatible).
@@ -56,7 +70,7 @@ struct SpiPanelConfig {
     uint16_t height;                                                                ///< Physical panel height in pixels
     uint16_t offset_x                       = 0u;                                   ///< Panel GRAM column offset
     uint16_t offset_y                       = 0u;                                   ///< Panel GRAM row offset
-    lhal_if_v2_pixel_format_t native_format = lhal_if_v2_pixel_format_rgb565_be();  ///< Panel native pixel format
+    lhal_if_v2_pixel_format_t native_format = lhal_if_v2_pixel_format_rgb565_be();  ///< RGB565 BE red is raw 0x00F8.
 
     bool bgr_order      = false;  ///< True for BGR subpixel order (MADCTL bit 3)
     bool invert_color   = false;  ///< True to issue INVON (0x21) instead of INVOFF (0x20)
@@ -69,12 +83,14 @@ struct SpiPanelConfig {
     const uint8_t* init_cmds = nullptr;
 
     /// Allocator for temporary DMA/packing staging (`usage_t::Temp`).
+    /// An explicit allocator must remain alive through end() or display destruction.
     /// NULL selects the allocator of the resource domain the bus passed to
     /// `begin()` belongs to (none for a remote bus). Staging falls back to a
     /// small stack buffer when an allocation fails or when
     /// `temp_alloc_max_bytes` is 0.
     lhal::v2::memory::Allocator* allocator = nullptr;
     /// Cap for one temporary staging allocation. 0 never allocates (stack staging only).
+    /// Drawing from a data::Source holds up to two of them at a time.
     size_t temp_alloc_max_bytes = 4096u;
 
     /// GPIO group that drives RST / BL. NULL selects the GPIO group of the
@@ -86,8 +102,19 @@ struct SpiPanelConfig {
     /// INVALID_ARGUMENT for RST / BL without a group.
     lhal::v2::gpio::GPIOGroup* gpio = nullptr;
 
+    /// Optional independent backlight handle wired through EXT_POWER::set_brightness().
+    /// Mutually exclusive with `pin_bl >= 0` (setting both returns INVALID_ARGUMENT).
+    /// When used, `begin()` does not turn the backlight on and `end()` does not turn it
+    /// off; callers control power-on/off timing directly or via EXT_POWER::set_brightness().
+    BacklightHandle backlight{};
+
     /// Hint for async-capable backends (e.g. ESP-IDF esp_lcd SPI transaction queue depth).
     uint8_t trans_queue_depth = 10u;
+
+    /// Window coordinate (CASET/RASET) caching policy inside an Access scope.
+    /// Defaults to Disabled for compatibility with controllers that require
+    /// full window re-issue on every write.
+    WindowCache window_cache = WindowCache::Disabled;
 
     SpiPanelConfig& setPinCs(types::gpio_number_t v) & noexcept
     {
@@ -234,6 +261,8 @@ struct SpiPanelConfig {
         return *this;
     }
 
+    // Intentionally named withAllocator (not set-prefixed) to stay distinct
+    // from removed runtime allocator-rebind hooks.
     SpiPanelConfig& withAllocator(lhal::v2::memory::Allocator* v) & noexcept
     {
         allocator = v;
@@ -267,6 +296,17 @@ struct SpiPanelConfig {
         return *this;
     }
 
+    SpiPanelConfig& setBacklight(BacklightHandle v) & noexcept
+    {
+        backlight = v;
+        return *this;
+    }
+    SpiPanelConfig setBacklight(BacklightHandle v) && noexcept
+    {
+        backlight = v;
+        return *this;
+    }
+
     SpiPanelConfig& setTransQueueDepth(uint8_t v) & noexcept
     {
         trans_queue_depth = v;
@@ -278,6 +318,17 @@ struct SpiPanelConfig {
         return *this;
     }
 
+    SpiPanelConfig& setWindowCache(WindowCache v) & noexcept
+    {
+        window_cache = v;
+        return *this;
+    }
+    SpiPanelConfig setWindowCache(WindowCache v) && noexcept
+    {
+        window_cache = v;
+        return *this;
+    }
+
 private:
     SpiPanelConfig(types::gpio_number_t pin_dc_, spi::DcMode dc_mode_, uint16_t width_, uint16_t height_) noexcept
         : pin_dc(pin_dc_), dc_mode(dc_mode_), width(width_), height(height_)
@@ -285,6 +336,18 @@ private:
     }
 };
 
+namespace detail {
+inline bool validPanelBounds(const SpiPanelConfig& cfg) noexcept
+{
+    return cfg.width <= 65535u - cfg.offset_x && cfg.height <= 65535u - cfg.offset_y;
+}
+
+// A fixed GRAM gap cannot be remapped without the rotated panel geometry.
+inline bool supportsPanelTransform(const SpiPanelConfig& cfg) noexcept
+{
+    return cfg.offset_x == 0u && cfg.offset_y == 0u;
+}
+}  // namespace detail
 }  // namespace lhal::v2::display
 
 #endif  // LHAL_V2_HAL_DISPLAY_SPI_PANEL_CONFIG_HPP_

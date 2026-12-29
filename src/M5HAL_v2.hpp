@@ -38,9 +38,11 @@
 #include "./lhal/lhal_config.hpp"  // LHAL_INLINE_V2
 
 // Core v2 implementation lives in the brand-neutral `lhal::v2` / `lhal::v2::variants`
-// namespaces. When LHAL_V2_INLINE is enabled, `lhal::*` and `m5::hal::*`
-// expose `::lhal::v2` without requiring callers to write `v2::`, while preserving
-// `v2` in symbol mangling and explicit `::v2::` qualification.
+// namespaces. When LHAL_V2_INLINE is enabled, `lhal::*` exposes `::lhal::v2`
+// without requiring callers to write `v2::`. The brand namespace below uses
+// each brand's inline-namespace switch macro so callers can opt in
+// independently while preserving `v2` in symbol mangling and explicit `::v2::`
+// qualification.
 #if LHAL_V2_INLINE
 namespace lhal {
 using namespace ::lhal::v2;
@@ -61,6 +63,14 @@ M5HAL_INLINE_V2 namespace v2
 }
 }  // namespace variants
 }  // namespace m5
+
+// Guard the brand-neutral entry body once per TU so two distinct brand entry
+// headers sharing the lhal core can coexist in the same translation unit
+// without tripping the read-only output `#error` checks or re-running the
+// variant scan. User predefinitions before the first entry header are still
+// rejected on the initial pass.
+#ifndef LHAL_DETAIL_V2_ENTRY_COMMON_INCLUDED_
+#define LHAL_DETAIL_V2_ENTRY_COMMON_INCLUDED_ 1
 
 #include "./lhal/v2/variants/ids.hpp"
 #include "./lhal/v2/variants/platforms/_checker.hpp"
@@ -129,6 +139,7 @@ static_assert(LHAL_CONFIG_VARIANT_UART == LHAL_CONFIG_VARIANT_UART,
 #include "./lhal/v2/hal/runtime/runtime.hpp"
 #include "./lhal/v2/hal/console.hpp"
 #include "./lhal/v2/hal/log.hpp"
+#include "./lhal/v2/hal/diag.hpp"
 #if LHAL_FRAMEWORK_HAS_ARDUINO
 #include "./lhal/v2/variants/frameworks/arduino/hal/console.hpp"
 #endif
@@ -288,7 +299,7 @@ static_assert(LHAL_CONFIG_VARIANT_UART == LHAL_CONFIG_VARIANT_UART,
 // the unoffered kinds to NONE so `#if LHAL_V2_SELECTED_VARIANT_<KIND>
 // == ...` comparisons are always well-formed. RUNTIME has no NONE
 // default on purpose: bus::IBus depends on the type existing, so the
-// early scan in hal/v2/runtime/runtime.hpp #errors instead when no
+// early scan in lhal/v2/hal/runtime/runtime.hpp #errors instead when no
 // variant offers it (the stub fallback always does).
 #if LHAL_CONFIG_VARIANT_GPIO != LHAL_V2_VARIANT_ID_NONE && !defined(LHAL_DETAIL_VARIANT_SELECTED_GPIO_)
 #error "LHAL_CONFIG_VARIANT_GPIO selects an unavailable variant or one that does not offer GPIO"
@@ -333,6 +344,12 @@ static_assert(LHAL_CONFIG_VARIANT_UART == LHAL_CONFIG_VARIANT_UART,
 #define LHAL_V2_SELECTED_VARIANT_UART      LHAL_V2_VARIANT_ID_NONE
 #endif
 
+// Bind the pool's SPI hardware factory now that LHAL_V2_SELECTED_VARIANT_SPI
+// is finalized.
+#if defined(LHAL_DETAIL_SPI_HAS_HARDWARE_BACKEND_) && LHAL_FRAMEWORK_HAS_ESPIDF && LHAL_ESPIDF_SPI_HAS_MASTER
+#include "./lhal/v2/variants/frameworks/espidf/hal/spi/hardware_factory.hpp"
+#endif
+
 // ----- LHAL_V2_TARGET_IS_PC convenience macro -----
 //
 // True when the build targets a POSIX host (PC), not an MCU.
@@ -351,6 +368,8 @@ static_assert(LHAL_CONFIG_VARIANT_UART == LHAL_CONFIG_VARIANT_UART,
 // section). Callers reach sub-objects via `m5::hal::v2::M5_Hal.Gpio.*`.
 #include "./lhal/v2/hal/hal_core.hpp"
 #include "./lhal/v2/hal/display/display.hpp"
+
+#endif  // LHAL_DETAIL_V2_ENTRY_COMMON_INCLUDED_
 
 namespace lhal {
 namespace v2 {

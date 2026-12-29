@@ -3,12 +3,12 @@
 > **読者**: 利用者向け。
 
 v2 HAL の**失敗し得る設定・取得operation**は `result_t<T>`
-(`m5::stl::expected<T, error::error_t>` のpure alias、
+(`m5::hal::v2::expected<T, error::error_t>` のpure alias、
 [../style/coding_style.md](../style/coding_style.md) §型選択) で値かエラーコードを返す。
 状態queryは`bool`または値型、契約上失敗しないcommandは`void`を使う。例えば
 `runtime::Task::start()`と`runtime::Mutex::lock/unlock()`は`result_t<void>`だが、冪等な`join()`は
 `void`、`joinable()`は`bool`である。
-コードの定義は `hal/v2/error.hpp` の`m5::hal::v2::error::error_t`。
+コードの定義は `lhal/v2/hal/error.hpp` の`m5::hal::v2::error::error_t`。
 
 各バスの転送・sugarも `result_t<T>` でデータ授受の成否を返す。
 `has_value()` で成功を確認し、`value()` で値を読む。取得後にSTOPだけが失敗しても値は使える。
@@ -53,7 +53,7 @@ error.hpp の doc コメントが正本で、ここは現場の確認手順を�
 | `NOT_IMPLEMENTED` | 選択した build / variant に、その API を実行する実装経路自体が存在しない。選択 variant の確認は `M5HAL_V2_SELECTED_VARIANT_<KIND>` ([variants.md](variants.md) §診断) |
 | `UNSUPPORTED` | API と要求は有効だが、現在の instance / config / peer がその操作・mode・capability・limit を提供しない。`capabilities()` と構成を確認する |
 | `I2C_NO_ACK` | アドレス違い (7bit 表記か確認)・プルアップ欠落・配線・デバイス未給電。`bus.probe(addr, bus::WaitFor::ms(50))` でのスキャンが切り分けの最短 |
-| `I2C_BUS_ERROR` | アービトレーション喪失 (マルチマスタ)・SDA/SCL の張り付き (デバイスのリセットで解消することがある)・ノイズ |
+| `I2C_BUS_ERROR` | **ESP-IDF 5.x の新ドライバ (gen5) では、通常の転送への NACK もこの値になる** (SDK が区別しない。`probe()` は `I2C_NO_ACK` を返す)。ほかはアービトレーション喪失 (マルチマスタ)・SDA/SCL の張り付き (デバイスのリセットで解消することがある)・ノイズ |
 | `BUSY` | slave の `startListening()` では、他のタスクが確保しているロックを即時に取得できなかった。BusView の明示 close では Access の実行・ロック待ち、wire ID の登録、または終了処理が進行中。休眠中の Accessor やハンドルのコピーは close を妨げない |
 | `WOULD_BLOCK` | 非ブロッキングなキュー／ストリーム操作が今は進めない（満杯 queue への write、入力が揃っていない atomic 転送の初回など）。キューの空きや入力の到着など、状態が変わってから再試行する |
 | `IO_ERROR` | OS/ドライバ層の失敗: デバイスパス・権限 (posix)、ドライバの未初期化、USB シリアルの切断。I2C の固定幅レジスタ読み出しで値のバイト数が不足した場合も該当 |
@@ -88,8 +88,8 @@ if (r.has_value()) { /* consume r.value() */ }
 
 ## エラー伝播 cookbook
 
-設定・取得・通信の`result_t<T>`は`m5::stl::expected`のpure aliasなので、`has_value()` / `error()` /
-`value()`とmonadic APIが使える。Accessの終了にも同じ確かめ方を使う。
+設定・取得・通信の`result_t<T>`は、`has_value()` / `error()` / `value()`で読む。
+`and_then()`などのmonadic APIは持たない。Accessの終了にも同じ確かめ方を使う。
 
 ```cpp
 auto begun = dev.beginAccess();

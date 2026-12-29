@@ -59,6 +59,11 @@
 #define LHAL_CONFIG_MEMORY_TEMP_BLOCK_COUNT 32
 #endif
 
+// Diagnostic counters for temp-pool fallback and search misses (unsupported).
+#ifndef LHAL_DEBUG_MEMORY_TEMP_STATS
+#define LHAL_DEBUG_MEMORY_TEMP_STATS 0
+#endif
+
 // Per-kind variant selection. NONE means "no override": retain the ordered
 // first-hit default. The selected provider remains available through the
 // read-only LHAL_V2_SELECTED_VARIANT_<KIND> output macros.
@@ -109,6 +114,15 @@ namespace variants {
 }
 }  // namespace v2
 }  // namespace lhal
+#endif
+
+// Set consistently in every translation unit. Stream IDs start at zero.
+#ifndef LHAL_CONFIG_MUX_MAX_STREAMS
+#define LHAL_CONFIG_MUX_MAX_STREAMS 16
+#endif
+// Limits receive queue depth and advertised credit. BlockSource keeps its fixed 32-entry array.
+#ifndef LHAL_CONFIG_MUX_STREAM_MAX_BLOCKS
+#define LHAL_CONFIG_MUX_STREAM_MAX_BLOCKS 32
 #endif
 
 #endif  // LHAL_CONFIG_HPP_

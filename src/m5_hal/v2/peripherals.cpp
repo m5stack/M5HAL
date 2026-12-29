@@ -41,15 +41,223 @@
 
 namespace lhal {
 namespace v2 {
-// ---- Pull registration: one registrar per kind ----
+// ---- Pull registration: per-kind, per-axis registrars ----
 //
-// Each registrar builds the same adapter/provider set the old eager
-// LocalConnectionState members did, but only when its kind is first used.
-// Construction failure returns OUT_OF_RESOURCE without publishing
-// anything, so the ensure latch stays unset and a later use retries.
+// Each registrar installs one axis (portable / logical / slave) only when
+// that axis is first entered. Construction failure returns OUT_OF_RESOURCE
+// without publishing anything, so that axis bit stays unset and a later use
+// retries while other latched axes remain untouched.
+
+namespace {
+
+#if ((LHAL_V2_SELECTED_VARIANT_I2C == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) &&  \
+     (LHAL_ESPIDF_I2C_SLAVE_LL || LHAL_ESPIDF_I2C_SLAVE_LL_BE)) ||             \
+    (((LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) || \
+      (LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_PLATFORM_ESP32)) &&  \
+     LHAL_ESPIDF_SPI_HAS_SLAVE)
+template <typename SlaveBusT, types::bus_kind_t Kind>
+struct OwnedEspidfSlaveBus final : public SlaveBusT {
+    bus::LocalBackend* backend = nullptr;
+    int8_t claimed_ctrl        = -1;
+    std::shared_ptr<void> lifetime{};
+    ~OwnedEspidfSlaveBus() override
+    {
+        if (!this->registryBound()) {
+            (void)this->close();
+        }
+        if (backend != nullptr && claimed_ctrl >= 0 && this->accessLifecycleClosed()) {
+            (void)backend->releaseClaimedController(Kind, claimed_ctrl);
+        }
+    }
+};
+
+template <typename SlaveBusT, typename SlaveConfigT, types::bus_kind_t Kind,
+          bool (*ConfigMatches)(const SlaveConfigT&, const SlaveConfigT&)>
+struct EspidfSlaveProvider final : public bus::ILocalSlaveProvider {
+    types::bus_kind_t kind(void) const override
+    {
+        return Kind;
+    }
+    result_t<bus::BusHandleToken> acquire(bus::LocalBackend& b, const bus::ResourceKey& id,
+                                          const bus::IBusConfig& raw_cfg) override
+    {
+        const uint8_t domain = b.ownerDomainId();
+        if (domain == 0) {
+            return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
+        }
+        const auto& cfg = static_cast<const SlaveConfigT&>(raw_cfg);
+        if (cfg.controller < -1) {
+            return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
+        }
+        bus::BindingDescriptor binding{};
+        bus::NativeClaim claim{};
+        return bus::GlobalBusRegistry::instance().acquireOrFind(
+            domain, Kind, bus::BusRole::Slave, id, binding, claim,
+            [&](bus::IBus& existing) -> result_t<void> {
+                const auto& existing_cfg = static_cast<const SlaveConfigT&>(existing.getConfig());
+                if (!ConfigMatches(existing_cfg, cfg)) {
+                    return lhal::v2::make_unexpected(error::error_t::INVALID_STATE);
+                }
+                return {};
+            },
+            [&]() -> result_t<std::unique_ptr<bus::IBus>> {
+                SlaveConfigT effective = cfg;
+                int8_t claimed_ctrl    = -1;
+                types::AllocationIntent intent{};
+                if (cfg.controller >= 0) {
+                    intent.controller_id   = cfg.controller;
+                    intent.controller_mode = types::ControllerMode::Require;
+                }
+                auto claimed = b.claimController(Kind, intent);
+                if (claimed.has_value()) {
+                    claimed_ctrl         = claimed.value();
+                    effective.controller = claimed_ctrl;
+                } else if (claimed.error() != error::error_t::NOT_IMPLEMENTED) {
+                    return lhal::v2::make_unexpected(claimed.error());
+                }
+                using OwnedBus = OwnedEspidfSlaveBus<SlaveBusT, Kind>;
+                std::unique_ptr<OwnedBus> bus{new (std::nothrow) OwnedBus{}};
+                if (!bus) {
+                    if (claimed_ctrl >= 0) {
+                        (void)b.releaseClaimedController(Kind, claimed_ctrl);
+                    }
+                    return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
+                }
+                bus->backend      = &b;
+                bus->claimed_ctrl = claimed_ctrl;
+                bus->lifetime     = b.localResources().lifetime;
+                bus->bindLocalResources(b.localResources());
+                auto initialized = bus->init(effective);
+                if (!initialized.has_value()) {
+                    return lhal::v2::make_unexpected(initialized.error());
+                }
+                return std::unique_ptr<bus::IBus>{std::move(bus)};
+            });
+    }
+};
+#endif
+
+template <types::bus_kind_t Kind, typename SlaveHandleT, typename EnsureLogicalFn, typename EnsureSlaveFn>
+result_t<SlaveHandleT> acquireSlaveView(bus::IHalBackend* backend, EnsureLogicalFn&& ensure_logical,
+                                        EnsureSlaveFn&& ensure_slave, const bus::ResourceKey& id,
+                                        const bus::IBusConfig& cfg)
+{
+    if (backend == nullptr) {
+        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
+    }
+    // Ensure Logical before Slave outside _registration_mutex (never nested
+    // inside the slave registrar) so AllocationCore tracks external claims.
+    auto logical_ensured = ensure_logical();
+    if (!logical_ensured.has_value()) {
+        return lhal::v2::make_unexpected(logical_ensured.error());
+    }
+    auto slave_ensured = ensure_slave();
+    if (!slave_ensured.has_value()) {
+        return lhal::v2::make_unexpected(slave_ensured.error());
+    }
+    if (!id.isValid()) {
+        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
+    }
+    auto tok = backend->acquireSlaveBus(Kind, id, cfg);
+    if (!tok.has_value()) {
+        return lhal::v2::make_unexpected(tok.error());
+    }
+    return SlaveHandleT{tok.value()};
+}
+
+template <types::bus_kind_t Kind, typename SlaveHandleT>
+result_t<void> closeSlaveView(bus::IHalBackend* backend, SlaveHandleT handle)
+{
+    if (backend == nullptr) {
+        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
+    }
+    if (!handle.valid()) {
+        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
+    }
+    // closeBus itself does not read registration slots. On slave destruction,
+    // OwnedEspidfSlaveBus releases a claimed controller through slot.adapter,
+    // which is guaranteed to exist (and stay installed) whenever a claim
+    // succeeded during acquireSlave().
+    return backend->closeBus(Kind, handle.token());
+}
+
+template <types::bus_kind_t Kind, typename SlaveHandleT, typename QueryFn>
+auto querySlaveRegistry(const bus::IHalBackend* backend, SlaveHandleT handle, QueryFn&& query)
+    -> decltype(query(bus::GlobalBusRegistry::instance(), handle.token(), Kind, bus::BusRole::Slave))
+{
+    if (backend == nullptr) {
+        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
+    }
+    if (!handle.valid()) {
+        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
+    }
+    return query(bus::GlobalBusRegistry::instance(), handle.token(), Kind, bus::BusRole::Slave);
+}
+
+#if (LHAL_V2_SELECTED_VARIANT_UART != LHAL_V2_VARIANT_ID_NONE) || \
+    (LHAL_V2_SELECTED_VARIANT_I2S != LHAL_V2_VARIANT_ID_NONE) ||  \
+    (LHAL_V2_SELECTED_VARIANT_PDM != LHAL_V2_VARIANT_ID_NONE)
+template <typename BusTraitsT, typename MakeFn, typename IdentityFn>
+result_t<void> adoptPortableOnly(bus::LocalBackend& backend, MakeFn make_fn, IdentityFn identity_fn)
+{
+    std::unique_ptr<bus::LocalPortableProvider<BusTraitsT>> portable{
+        new (std::nothrow) bus::LocalPortableProvider<BusTraitsT>{make_fn, identity_fn}};
+    if (!portable) {
+        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
+    }
+    backend.adoptPortableProvider(std::move(portable));
+    return {};
+}
+#endif
+
+#if (LHAL_V2_SELECTED_VARIANT_I2C == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) && \
+    (LHAL_ESPIDF_I2C_SLAVE_LL || LHAL_ESPIDF_I2C_SLAVE_LL_BE)
+bool i2cSlaveConfigMatches(const i2c::SlaveBusConfig& existing_cfg, const i2c::SlaveBusConfig& cfg)
+{
+    const bool same_stretch =
+        existing_cfg.tx_underrun.mode != i2c::TxUnderrun::Stretch ||
+        existing_cfg.tx_underrun.stretch_limit.microseconds() == cfg.tx_underrun.stretch_limit.microseconds();
+    const bool same_ctrl = cfg.controller == -1 || existing_cfg.controller == cfg.controller;
+    return existing_cfg.pin_scl == cfg.pin_scl && existing_cfg.pin_sda == cfg.pin_sda &&
+           existing_cfg.address == cfg.address && existing_cfg.address_is_10bit == cfg.address_is_10bit &&
+           existing_cfg.tx_underrun.mode == cfg.tx_underrun.mode &&
+           existing_cfg.tx_underrun.fill_byte == cfg.tx_underrun.fill_byte && same_stretch && same_ctrl;
+}
+#endif
+
+#if ((LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) || \
+     (LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_PLATFORM_ESP32)) &&  \
+    LHAL_ESPIDF_SPI_HAS_SLAVE
+bool spiSlaveConfigMatches(const spi::SlaveBusConfig& existing_cfg, const spi::SlaveBusConfig& cfg)
+{
+    const bool same_ctrl = cfg.controller == -1 || existing_cfg.controller == cfg.controller;
+    return existing_cfg.pin_clk == cfg.pin_clk && existing_cfg.pin_mosi == cfg.pin_mosi &&
+           existing_cfg.pin_miso == cfg.pin_miso && existing_cfg.pin_cs == cfg.pin_cs &&
+           existing_cfg.spi_mode == cfg.spi_mode && existing_cfg.bit_order == cfg.bit_order &&
+           existing_cfg.tx_fill_byte == cfg.tx_fill_byte && same_ctrl;
+}
+#endif
+
+}  // namespace
 
 namespace i2c {
-result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
+result_t<void> BusTraits::registerLocalPortable(bus::LocalBackend& backend)
+{
+#if LHAL_V2_SELECTED_VARIANT_I2C != LHAL_V2_VARIANT_ID_NONE
+    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
+        new (std::nothrow)
+            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
+    if (!portable) {
+        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
+    }
+    backend.adoptPortableProvider(std::move(portable));
+#else
+    (void)backend;
+#endif
+    return {};
+}
+
+result_t<void> BusTraits::registerLocalLogical(bus::LocalBackend& backend)
 {
     bus::LocalKindAdapter<BusTraits>::Topology topology{};
 #if defined(LHAL_DETAIL_I2C_HAS_HARDWARE_BACKEND_)
@@ -87,186 +295,81 @@ result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
     if (!adapter) {
         return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
     }
-#if LHAL_V2_SELECTED_VARIANT_I2C != LHAL_V2_VARIANT_ID_NONE
-    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
-        new (std::nothrow)
-            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
-    if (!portable) {
-        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-    }
-#endif
+    backend.adoptKind(std::move(adapter));
+    return {};
+}
+
+result_t<void> BusTraits::registerLocalSlave(bus::LocalBackend& backend)
+{
 #if (LHAL_V2_SELECTED_VARIANT_I2C == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) && \
     (LHAL_ESPIDF_I2C_SLAVE_LL || LHAL_ESPIDF_I2C_SLAVE_LL_BE)
-    struct OwnedEspidfI2cSlaveBus final : public SlaveBus_espidf {
-        bus::LocalBackend* backend = nullptr;
-        int8_t claimed_ctrl        = -1;
-        std::shared_ptr<void> lifetime{};
-        ~OwnedEspidfI2cSlaveBus() override
-        {
-            if (!registryBound()) {
-                (void)close();
-            }
-            if (backend != nullptr && claimed_ctrl >= 0 && accessLifecycleClosed()) {
-                (void)backend->releaseClaimedController(types::bus_kind_t::I2C, claimed_ctrl);
-            }
-        }
-    };
-    struct EspidfI2cSlaveProvider final : public bus::ILocalSlaveProvider {
-        types::bus_kind_t kind(void) const override
-        {
-            return types::bus_kind_t::I2C;
-        }
-        result_t<bus::BusHandleToken> acquire(bus::LocalBackend& b, const bus::ResourceKey& id,
-                                              const bus::IBusConfig& raw_cfg) override
-        {
-            const uint8_t domain = b.ownerDomainId();
-            if (domain == 0) {
-                return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-            }
-            const auto& cfg = static_cast<const SlaveBusConfig&>(raw_cfg);
-            if (cfg.controller < -1) {
-                return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-            }
-            bus::BindingDescriptor binding{};
-            bus::NativeClaim claim{};
-            return bus::GlobalBusRegistry::instance().acquireOrFind(
-                domain, types::bus_kind_t::I2C, bus::BusRole::Slave, id, binding, claim,
-                [&](bus::IBus& existing) -> result_t<void> {
-                    const auto& existing_cfg = static_cast<const SlaveBusConfig&>(existing.getConfig());
-                    const bool same_stretch  = existing_cfg.tx_underrun.mode != TxUnderrun::Stretch ||
-                                              existing_cfg.tx_underrun.stretch_limit.microseconds() ==
-                                                  cfg.tx_underrun.stretch_limit.microseconds();
-                    const bool same_ctrl = cfg.controller == -1 || existing_cfg.controller == cfg.controller;
-                    if (existing_cfg.pin_scl != cfg.pin_scl || existing_cfg.pin_sda != cfg.pin_sda ||
-                        existing_cfg.address != cfg.address || existing_cfg.address_is_10bit != cfg.address_is_10bit ||
-                        existing_cfg.tx_underrun.mode != cfg.tx_underrun.mode ||
-                        existing_cfg.tx_underrun.fill_byte != cfg.tx_underrun.fill_byte || !same_stretch ||
-                        !same_ctrl) {
-                        return lhal::v2::make_unexpected(error::error_t::INVALID_STATE);
-                    }
-                    return {};
-                },
-                [&]() -> result_t<std::unique_ptr<bus::IBus>> {
-                    SlaveBusConfig effective = cfg;
-                    int8_t claimed_ctrl      = -1;
-                    types::AllocationIntent intent{};
-                    if (cfg.controller >= 0) {
-                        intent.controller_id   = cfg.controller;
-                        intent.controller_mode = types::ControllerMode::Require;
-                    }
-                    auto claimed = b.claimController(types::bus_kind_t::I2C, intent);
-                    if (claimed.has_value()) {
-                        claimed_ctrl         = claimed.value();
-                        effective.controller = claimed_ctrl;
-                    } else if (claimed.error() != error::error_t::NOT_IMPLEMENTED) {
-                        return lhal::v2::make_unexpected(claimed.error());
-                    }
-                    std::unique_ptr<OwnedEspidfI2cSlaveBus> bus{new (std::nothrow) OwnedEspidfI2cSlaveBus{}};
-                    if (!bus) {
-                        if (claimed_ctrl >= 0) {
-                            (void)b.releaseClaimedController(types::bus_kind_t::I2C, claimed_ctrl);
-                        }
-                        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-                    }
-                    bus->backend      = &b;
-                    bus->claimed_ctrl = claimed_ctrl;
-                    bus->lifetime     = b.localResources().lifetime;
-                    bus->bindLocalResources(b.localResources());
-                    auto initialized = bus->init(effective);
-                    if (!initialized.has_value()) {
-                        return lhal::v2::make_unexpected(initialized.error());
-                    }
-                    return std::unique_ptr<bus::IBus>{std::move(bus)};
-                });
-        }
-    };
+    using EspidfI2cSlaveProvider =
+        EspidfSlaveProvider<SlaveBus_espidf, SlaveBusConfig, types::bus_kind_t::I2C, &i2cSlaveConfigMatches>;
     std::unique_ptr<bus::ILocalSlaveProvider> slave_provider{new (std::nothrow) EspidfI2cSlaveProvider{}};
     if (!slave_provider) {
         return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
     }
-#endif
-    backend.adoptKind(std::move(adapter));
-#if LHAL_V2_SELECTED_VARIANT_I2C != LHAL_V2_VARIANT_ID_NONE
-    backend.adoptPortableProvider(std::move(portable));
-#endif
-#if (LHAL_V2_SELECTED_VARIANT_I2C == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) && \
-    (LHAL_ESPIDF_I2C_SLAVE_LL || LHAL_ESPIDF_I2C_SLAVE_LL_BE)
     backend.adoptSlaveProvider(std::move(slave_provider));
+#else
+    (void)backend;
 #endif
     return {};
 }
 
 result_t<SlaveBusHandle> BusView::acquireSlave(const SlaveBusConfig& cfg)
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    auto ensured = ensureLocalKind();
-    if (!ensured.has_value()) {
-        return lhal::v2::make_unexpected(ensured.error());
-    }
     const auto id = bus::ResourceKey::fromPins(types::bus_kind_t::I2C, {cfg.pin_scl, cfg.pin_sda});
-    if (!id.isValid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    auto tok = _backend->acquireSlaveBus(types::bus_kind_t::I2C, id, cfg);
-    if (!tok.has_value()) {
-        return lhal::v2::make_unexpected(tok.error());
-    }
-    return SlaveBusHandle{tok.value()};
+    return acquireSlaveView<types::bus_kind_t::I2C, SlaveBusHandle>(
+        _backend, [&]() { return ensureLocalLogical(); },
+        [&]() {
+            return _backend->ensureKindRegistered(types::bus_kind_t::I2C, bus::KindRegistrationAxis::Slave,
+                                                  &BusTraits::registerLocalSlave);
+        },
+        id, cfg);
 }
 
 result_t<void> BusView::close(SlaveBusHandle handle)
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    auto ensured = ensureLocalKind();
-    if (!ensured.has_value()) {
-        return lhal::v2::make_unexpected(ensured.error());
-    }
-    return _backend->closeBus(types::bus_kind_t::I2C, handle.token());
+    return closeSlaveView<types::bus_kind_t::I2C>(_backend, handle);
 }
 
 result_t<bool> BusView::isBroken(SlaveBusHandle handle) const
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    return bus::GlobalBusRegistry::instance().isBroken(handle.token(), types::bus_kind_t::I2C, bus::BusRole::Slave);
+    return querySlaveRegistry<types::bus_kind_t::I2C>(
+        _backend, handle, [](auto& reg, auto tok, auto kind, auto role) { return reg.isBroken(tok, kind, role); });
 }
 
 result_t<const char*> BusView::backendName(SlaveBusHandle handle) const
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    return bus::GlobalBusRegistry::instance().backendName(handle.token(), types::bus_kind_t::I2C, bus::BusRole::Slave);
+    return querySlaveRegistry<types::bus_kind_t::I2C>(
+        _backend, handle, [](auto& reg, auto tok, auto kind, auto role) { return reg.backendName(tok, kind, role); });
 }
 
 result_t<types::backend_kind_t> BusView::backendKind(SlaveBusHandle handle) const
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    return bus::GlobalBusRegistry::instance().backendKind(handle.token(), types::bus_kind_t::I2C, bus::BusRole::Slave);
+    return querySlaveRegistry<types::bus_kind_t::I2C>(
+        _backend, handle, [](auto& reg, auto tok, auto kind, auto role) { return reg.backendKind(tok, kind, role); });
 }
 }  // namespace i2c
 
 namespace spi {
-result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
+result_t<void> BusTraits::registerLocalPortable(bus::LocalBackend& backend)
+{
+#if LHAL_V2_SELECTED_VARIANT_SPI != LHAL_V2_VARIANT_ID_NONE
+    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
+        new (std::nothrow)
+            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
+    if (!portable) {
+        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
+    }
+    backend.adoptPortableProvider(std::move(portable));
+#else
+    (void)backend;
+#endif
+    return {};
+}
+
+result_t<void> BusTraits::registerLocalLogical(bus::LocalBackend& backend)
 {
     bus::LocalKindAdapter<BusTraits>::Topology topology{};
     topology.complete_logical = [](LogicalBusConfig& config) -> result_t<void> {
@@ -290,229 +393,97 @@ result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
     if (!adapter) {
         return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
     }
-#if LHAL_V2_SELECTED_VARIANT_SPI != LHAL_V2_VARIANT_ID_NONE
-    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
-        new (std::nothrow)
-            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
-    if (!portable) {
-        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-    }
-#endif
-#if (LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) && LHAL_ESPIDF_SPI_HAS_SLAVE
-    struct OwnedEspidfSpiSlaveBus final : public SpiSlaveBus_espidf {
-        bus::LocalBackend* backend = nullptr;
-        int8_t claimed_ctrl        = -1;
-        std::shared_ptr<void> lifetime{};
-        ~OwnedEspidfSpiSlaveBus() override
-        {
-            if (!registryBound()) {
-                (void)close();
-            }
-            if (backend != nullptr && claimed_ctrl >= 0 && accessLifecycleClosed()) {
-                (void)backend->releaseClaimedController(types::bus_kind_t::SPI, claimed_ctrl);
-            }
-        }
-    };
-    struct EspidfSpiSlaveProvider final : public bus::ILocalSlaveProvider {
-        types::bus_kind_t kind(void) const override
-        {
-            return types::bus_kind_t::SPI;
-        }
-        result_t<bus::BusHandleToken> acquire(bus::LocalBackend& b, const bus::ResourceKey& id,
-                                              const bus::IBusConfig& raw_cfg) override
-        {
-            const uint8_t domain = b.ownerDomainId();
-            if (domain == 0) {
-                return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-            }
-            const auto& cfg = static_cast<const SlaveBusConfig&>(raw_cfg);
-            if (cfg.controller < -1) {
-                return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-            }
-            bus::BindingDescriptor binding{};
-            bus::NativeClaim claim{};
-            return bus::GlobalBusRegistry::instance().acquireOrFind(
-                domain, types::bus_kind_t::SPI, bus::BusRole::Slave, id, binding, claim,
-                [&](bus::IBus& existing) -> result_t<void> {
-                    const auto& existing_cfg = static_cast<const SlaveBusConfig&>(existing.getConfig());
-                    const bool same_ctrl     = cfg.controller == -1 || existing_cfg.controller == cfg.controller;
-                    if (existing_cfg.pin_clk != cfg.pin_clk || existing_cfg.pin_mosi != cfg.pin_mosi ||
-                        existing_cfg.pin_miso != cfg.pin_miso || existing_cfg.pin_cs != cfg.pin_cs ||
-                        existing_cfg.spi_mode != cfg.spi_mode || existing_cfg.bit_order != cfg.bit_order ||
-                        existing_cfg.tx_fill_byte != cfg.tx_fill_byte || !same_ctrl) {
-                        return lhal::v2::make_unexpected(error::error_t::INVALID_STATE);
-                    }
-                    return {};
-                },
-                [&]() -> result_t<std::unique_ptr<bus::IBus>> {
-                    SlaveBusConfig effective = cfg;
-                    int8_t claimed_ctrl      = -1;
-                    types::AllocationIntent intent{};
-                    if (cfg.controller >= 0) {
-                        intent.controller_id   = cfg.controller;
-                        intent.controller_mode = types::ControllerMode::Require;
-                    }
-                    auto claimed = b.claimController(types::bus_kind_t::SPI, intent);
-                    if (claimed.has_value()) {
-                        claimed_ctrl         = claimed.value();
-                        effective.controller = claimed_ctrl;
-                    } else if (claimed.error() != error::error_t::NOT_IMPLEMENTED) {
-                        return lhal::v2::make_unexpected(claimed.error());
-                    }
-                    std::unique_ptr<OwnedEspidfSpiSlaveBus> bus{new (std::nothrow) OwnedEspidfSpiSlaveBus{}};
-                    if (!bus) {
-                        if (claimed_ctrl >= 0) {
-                            (void)b.releaseClaimedController(types::bus_kind_t::SPI, claimed_ctrl);
-                        }
-                        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-                    }
-                    bus->backend      = &b;
-                    bus->claimed_ctrl = claimed_ctrl;
-                    bus->lifetime     = b.localResources().lifetime;
-                    bus->bindLocalResources(b.localResources());
-                    auto initialized = bus->init(effective);
-                    if (!initialized.has_value()) {
-                        return lhal::v2::make_unexpected(initialized.error());
-                    }
-                    return std::unique_ptr<bus::IBus>{std::move(bus)};
-                });
-        }
-    };
+    backend.adoptKind(std::move(adapter));
+    return {};
+}
+
+result_t<void> BusTraits::registerLocalSlave(bus::LocalBackend& backend)
+{
+#if ((LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) || \
+     (LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_PLATFORM_ESP32)) &&  \
+    LHAL_ESPIDF_SPI_HAS_SLAVE
+    using EspidfSpiSlaveProvider =
+        EspidfSlaveProvider<SpiSlaveBus_espidf, SlaveBusConfig, types::bus_kind_t::SPI, &spiSlaveConfigMatches>;
     std::unique_ptr<bus::ILocalSlaveProvider> slave_provider{new (std::nothrow) EspidfSpiSlaveProvider{}};
     if (!slave_provider) {
         return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
     }
-#endif
-    backend.adoptKind(std::move(adapter));
-#if LHAL_V2_SELECTED_VARIANT_SPI != LHAL_V2_VARIANT_ID_NONE
-    backend.adoptPortableProvider(std::move(portable));
-#endif
-#if (LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF) && LHAL_ESPIDF_SPI_HAS_SLAVE
     backend.adoptSlaveProvider(std::move(slave_provider));
+#else
+    (void)backend;
 #endif
     return {};
 }
 
 result_t<SlaveBusHandle> BusView::acquireSlave(const SlaveBusConfig& cfg)
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    auto ensured = ensureLocalKind();
-    if (!ensured.has_value()) {
-        return lhal::v2::make_unexpected(ensured.error());
-    }
     const auto id = bus::ResourceKey::fromPins(types::bus_kind_t::SPI, {cfg.pin_clk, cfg.pin_mosi, cfg.pin_miso});
-    if (!id.isValid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    auto tok = _backend->acquireSlaveBus(types::bus_kind_t::SPI, id, cfg);
-    if (!tok.has_value()) {
-        return lhal::v2::make_unexpected(tok.error());
-    }
-    return SlaveBusHandle{tok.value()};
+    return acquireSlaveView<types::bus_kind_t::SPI, SlaveBusHandle>(
+        _backend, [&]() { return ensureLocalLogical(); },
+        [&]() {
+            return _backend->ensureKindRegistered(types::bus_kind_t::SPI, bus::KindRegistrationAxis::Slave,
+                                                  &BusTraits::registerLocalSlave);
+        },
+        id, cfg);
 }
 
 result_t<void> BusView::close(SlaveBusHandle handle)
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    auto ensured = ensureLocalKind();
-    if (!ensured.has_value()) {
-        return lhal::v2::make_unexpected(ensured.error());
-    }
-    return _backend->closeBus(types::bus_kind_t::SPI, handle.token());
+    return closeSlaveView<types::bus_kind_t::SPI>(_backend, handle);
 }
 
 result_t<bool> BusView::isBroken(SlaveBusHandle handle) const
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    return bus::GlobalBusRegistry::instance().isBroken(handle.token(), types::bus_kind_t::SPI, bus::BusRole::Slave);
+    return querySlaveRegistry<types::bus_kind_t::SPI>(
+        _backend, handle, [](auto& reg, auto tok, auto kind, auto role) { return reg.isBroken(tok, kind, role); });
 }
 
 result_t<const char*> BusView::backendName(SlaveBusHandle handle) const
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    return bus::GlobalBusRegistry::instance().backendName(handle.token(), types::bus_kind_t::SPI, bus::BusRole::Slave);
+    return querySlaveRegistry<types::bus_kind_t::SPI>(
+        _backend, handle, [](auto& reg, auto tok, auto kind, auto role) { return reg.backendName(tok, kind, role); });
 }
 
 result_t<types::backend_kind_t> BusView::backendKind(SlaveBusHandle handle) const
 {
-    if (_backend == nullptr) {
-        return lhal::v2::make_unexpected(error::error_t::NOT_CONNECTED);
-    }
-    if (!handle.valid()) {
-        return lhal::v2::make_unexpected(error::error_t::INVALID_ARGUMENT);
-    }
-    return bus::GlobalBusRegistry::instance().backendKind(handle.token(), types::bus_kind_t::SPI, bus::BusRole::Slave);
+    return querySlaveRegistry<types::bus_kind_t::SPI>(
+        _backend, handle, [](auto& reg, auto tok, auto kind, auto role) { return reg.backendKind(tok, kind, role); });
 }
 }  // namespace spi
 
 namespace uart {
-result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
+result_t<void> BusTraits::registerLocalPortable(bus::LocalBackend& backend)
 {
 #if LHAL_V2_SELECTED_VARIANT_UART != LHAL_V2_VARIANT_ID_NONE
-    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
-        new (std::nothrow)
-            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
-    if (!portable) {
-        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-    }
-    backend.adoptPortableProvider(std::move(portable));
+    return adoptPortableOnly<BusTraits>(backend, &makeSelectedPortableBackend, &selectedPortableNativeIdentity);
 #else
     (void)backend;
-#endif
     return {};
+#endif
 }
 }  // namespace uart
 
 namespace i2s {
-result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
+result_t<void> BusTraits::registerLocalPortable(bus::LocalBackend& backend)
 {
 #if LHAL_V2_SELECTED_VARIANT_I2S != LHAL_V2_VARIANT_ID_NONE
-    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
-        new (std::nothrow)
-            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
-    if (!portable) {
-        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-    }
-    backend.adoptPortableProvider(std::move(portable));
+    return adoptPortableOnly<BusTraits>(backend, &makeSelectedPortableBackend, &selectedPortableNativeIdentity);
 #else
     (void)backend;
-#endif
     return {};
+#endif
 }
 }  // namespace i2s
 
 namespace pdm {
-result_t<void> BusTraits::registerLocal(bus::LocalBackend& backend)
+result_t<void> BusTraits::registerLocalPortable(bus::LocalBackend& backend)
 {
 #if LHAL_V2_SELECTED_VARIANT_PDM != LHAL_V2_VARIANT_ID_NONE
-    std::unique_ptr<bus::LocalPortableProvider<BusTraits>> portable{
-        new (std::nothrow)
-            bus::LocalPortableProvider<BusTraits>{&makeSelectedPortableBackend, &selectedPortableNativeIdentity}};
-    if (!portable) {
-        return lhal::v2::make_unexpected(error::error_t::OUT_OF_RESOURCE);
-    }
-    backend.adoptPortableProvider(std::move(portable));
+    return adoptPortableOnly<BusTraits>(backend, &makeSelectedPortableBackend, &selectedPortableNativeIdentity);
 #else
     (void)backend;
-#endif
     return {};
+#endif
 }
 }  // namespace pdm
 }  // namespace v2

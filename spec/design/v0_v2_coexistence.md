@@ -19,7 +19,7 @@ library のビルド成立に必要な target 境界と、software bus の不具
 2. **namespace 分離** — v0 は `m5::hal::v0::*`、 v2 は `m5::hal::v2::*` に置く
 3. **inline 切替** — `inline namespace` の有無でどちらが `m5::hal::*` として解決されるかを切り替える (既定は v0 が inline)
 4. **マクロ制御** — `M5HAL_V0_INLINE` / `M5HAL_V2_INLINE` で既定 namespace を制御する
-5. **v0 freeze** — v0 側は配布ビルド用の target 境界を除いて機能変更せず、 v2 の配置規約は適用しない
+5. **v0 は現状維持** — v0 側は配布ビルド用の target 境界を除いて機能変更せず、 v2 の配置規約は適用しない
 6. **variants は v2 オンリー** — variant 機構は v2 用のみ提供する
 
 ### v0の検証方針
@@ -100,7 +100,7 @@ src/
   M5HAL_v2.hpp           v2 entry
   m5_hal_config.hpp
   m5_hal/
-    hal/v0/              freeze 例外ツリー
+    hal/v0/              現状維持の例外ツリー
     v2/                  v2 の実装 TU
   lhal/v2/               v2 のコアと variant (v2 配置規約に従う)
 impl/lhal/v2/            v2 の実装本体 (TU 専用 .inl)

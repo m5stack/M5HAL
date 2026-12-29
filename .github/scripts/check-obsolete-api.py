@@ -92,6 +92,9 @@ ALLOWLIST = {
     ("impl/lhal/v2/variants/frameworks/arduino/hal/spi/spi.inl", "transaction_lifecycle"): frozenset(
         {"    _spi->beginTransaction(", "        _spi->endTransaction();"}
     ),
+    ("test/v2/native_arduino/fakes/include/SPI.h", "transaction_lifecycle"): frozenset(
+        {"    void beginTransaction(SPISettings settings)", "    void endTransaction()"}
+    ),
     ("spec/style/legacy_v2_migration.md", "retired_slave_wire_surface"): frozenset(
         {
             "| I2C slave `beginTransaction/endTransaction` | (削除。queued `SlaveAccessor::startListening()` / `stopListening(frame_grace)`へ移行) | 旧wire-frame窓face (`openWireFrame/closeWireFrame`) ごと削除済み |",
@@ -116,6 +119,7 @@ ALLOWLIST_COUNTS = {
     ("spec/design/bus_accessor.md", "transaction_lifecycle"): 1,
     ("spec/design/uart.md", "transaction_lifecycle"): 1,
     ("impl/lhal/v2/variants/frameworks/arduino/hal/spi/spi.inl", "transaction_lifecycle"): 2,
+    ("test/v2/native_arduino/fakes/include/SPI.h", "transaction_lifecycle"): 2,
     ("spec/style/legacy_v2_migration.md", "retired_slave_wire_surface"): 4,
 }
 
@@ -134,6 +138,7 @@ ALLOWLIST_TOKEN_COUNTS = {
     ("spec/design/bus_accessor.md", "transaction_lifecycle"): 2,
     ("spec/design/uart.md", "transaction_lifecycle"): 2,
     ("impl/lhal/v2/variants/frameworks/arduino/hal/spi/spi.inl", "transaction_lifecycle"): 2,
+    ("test/v2/native_arduino/fakes/include/SPI.h", "transaction_lifecycle"): 2,
     ("spec/style/legacy_v2_migration.md", "retired_slave_wire_surface"): 5,
 }
 

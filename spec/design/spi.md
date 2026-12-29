@@ -3,7 +3,7 @@
 > **読者**: 実装者・レビュー向け（設計仕様）。
 
 master の公開AccessConfigは既定値で構築できる。
-`MasterAccessor::beginAccess()` は設定の `lock_wait`（既定無限）で確保し、`beginAccess(bus::Wait)`は確保だけを上書きする。`endAccess()`は待ち引数なしで
+`MasterAccessor::beginAccess()` は設定の `lock_wait`（既定無限）で確保し、`beginAccess(bus::Wait)`は確保だけを上書きする。ESP-IDF では、有限の待ちで開いた Access は同じホストの HAL を通らないデバイスを排他しない (§BusConfig の役割 の ESP-IDF master variant の項)。`endAccess()`は待ち引数なしで
 `result_t<void>`を返す。`has_value()` / `error()`で終了の成否を確かめる。
 終了時の未完了I/O待ちのエラーを優先し、なければ後始末のエラーを返す。
 `ScopedAccess::finish()` も同じ結果を返す。取得直後は `has_value()` で区間の保持を確認し、失敗時は `error()` を読む。
@@ -43,15 +43,15 @@ DMAキューに積み、完了待ちや`transferBusy()`の呼び出しでchunk�
 
 共通機構は [bus_accessor.md](bus_accessor.md) §Bus の保持 を参照。本 kind 固有の差分のみ以下に示す。
 
-- **portable acquireのidentity projection = `Pins` tagのCLK / MOSI / MISO**。DC / quadピン
-  (`d2..d7`)はidentity外だが、再取得時には主キーと合わせて互換性検査され、不一致は
+- **portable acquireのidentity projection = `Pins` tagのCLK / MOSI / MISO**。D2 か D3 を指定した構成では
+  D2 / D3 も加えた 5 ピンになり、D2 / D3 の無い構成とは別のバスとして扱う。DC と `d4..d7` はidentity外だが、再取得時には主キーと合わせて互換性検査され、不一致は
   `INVALID_STATE` で拒否される（黙って first-config-wins にはならない）。CS はバス設定ではなく
   `MasterAccessConfig`（Access ごと）が持つ ([bus_accessor.md](bus_accessor.md) §Busの保持)。
 - SPI は I2C と同じ **managed BusView policy** を使う。portable `acquire(cfg)`はbuildで選ばれた
   providerを使い、`LogicalBusConfig` による `acquire(cfg)` は配線と `AllocationIntent` だけを
   記録し、`commitBuses(m5::hal::v2::bus::WaitForever{})` が HW controller を優先度順に割り当てる。commit の優先度、snapshot 駆動の
   atomicity 方針、query API は [i2c.md](i2c.md) §intent 駆動の HW 割当と同じ。SPI 固有の identity は
-  CLK / MOSI / MISO で、MISO-less 構成は MISO を未接続 sentinel として同一ポリシーに載る。
+  portable と同じ (CLK / MOSI / MISO、D2 か D3 を指定すれば 5 ピン) で、MISO-less 構成は MISO を未接続 sentinel として同一ポリシーに載る。
 - facade alias 機構は [variants.md](variants.md) §facade kind を参照。
 
 ## BusConfig の役割
@@ -63,11 +63,30 @@ DMAキューに積み、完了待ちや`transferBusy()`の呼び出しでchunk�
   借用する。managed native取得は提供しない。非ESP Arduino coreのportable `SPIClass`は任意pinを設定する
   共通 API を持たない。portable `BusConfig` の CLK / MOSI / MISO をすべて省略すると
   `SPIClass` の基板既定配線で `begin()` する。CLK を含む明示配線は `UNSUPPORTED` を返す。
-  借用時のピン指定は既存の `SPIClass` の配線情報として使う。
+  借用時のピン指定は既存の `SPIClass` の配線情報として使う。バス既定の `pin_dc` は、借用でも HAL が出力に設定する。
   half-duplex mode で data の送信と受信の両方を宣言した transfer は、Source を消費する前に
   宣言 totals で判定し `UNSUPPORTED` を返す。
-- ESP-IDF master variant: 現行の公開native acquisitionは提供しない。provider固有の
-  `spi_host_device_t`操作が必要なら`Bus_espidf`のdirect APIをadvanced escape hatchとして使う。
+- ESP-IDF master variant: 現行の公開native acquisitionは提供しない。外部で初期化した
+  `spi_host_device_t` を渡す口も無く、host は HAL が初期化する。
+  - **HAL を通らないドライバとの排他**: HAL は CS を GPIO で自分で操作する。開始時の実効の待ちが
+    無限の Access (既定の `lock_wait`。remote の受信 (receipt) の期限で有限になった呼び出しは除く) の
+    間は SDK のバス (`spi_device_acquire_bus`) を持ち続け、同じホストに直接登録された他のデバイス
+    (例: `sdspi`) の送信は Access が終わるまで待つ (相手の待ちが有限なら、待ちきれずにタイムアウト
+    しうる)。PM が有効な構成 (`CONFIG_PM_ENABLE`) では、その間 SDK の PM ロックも持つ (多くのチップでは
+    APB の周波数を、ESP32-P4 では CPU の周波数を最大に保つ) ので、その周波数の自動切り替えが働かない。
+    一時 Access (糖衣 API) も既定では同じく持つ。
+    開始時の待ちが有限の Access は、SDK が有限の取得を受け付けないので Access 全体の保持を省き、
+    送信ごとにだけ SDK のバスを取る。その間、他のデバイスの送信が HAL の送信の合間に入りうる
+    (CS が下がったままなので、HAL 側のデバイスにも届く)。有限の待ちは `beginAccess` の所要時間全体を
+    制限するものではない: 設定の違うアクセサへ切り替えるときのデバイスの作り直し (割り込みの経路を使った
+    デバイスの同期と、初回の調整の送信) は SDK の無期限の待ちを含む。同じホストを HAL の外と共有する
+    なら、待ちが無限の Access を使う。
+  - 待ちが無限の Access の中では、Source / Sink のコールバックを含めて、同じホストの他のデバイスの
+    転送の完了を (別のタスクを介して間接にも) 待たない。その転送は Access が終わるまで始まらないので、
+    戻らなくなる。入力は Access の前に読み込むか、別のホストを使う。同じ理由で、長く待つ処理
+    (入力待ち等) を Access の中に置かず、いったん閉じてから開き直す。
+  - `Bus_espidf::nativeDevice()` のデバイスを利用者が `spi_device_acquire_bus` で取ったまま、
+    同じバスで Access を開かない (二重の取得になり戻らない)。
 - software variant: native ownership policyを提供せず、portable configだけを受ける。
 
 これにより、Arduino / ESP-IDF / softwareのどれを選んでも通常利用者は同じportable configだけを読む。
@@ -161,13 +180,14 @@ MOSI を入力へ切り替える。Arduino `SPIClass` は送受の向きを切�
   含む)・bytecode の `configure` が backend に渡す前に拒否する
 - **欠線・能力不足・未実装は backend が `UNSUPPORTED`**: `HalfDuplex` で MISO の無い受信、
   `HalfDuplexSharedMosi` で MOSI が無い・非対応 backend、`DcMode::Pin` で解決後の pin が無い、
-  未実装の複線 (`Dual` / `Quad` / `Octal`) と `DcMode::Bit`。最初の転送クロックと Source の消費より前に返す
+  複線の相 (`Dual` / `Quad`) に backend が対応しないか必要なピンが無い、未実装の `Octal` と `DcMode::Bit`。
+  `Dual` / `Quad` に対応するのは ESP-IDF の backend で、`HalfDuplex` のときに限る。最初の転送クロックと Source の消費より前に返す
 
 `setSpiMode` には `spi::Mode::Mode0`〜`Mode3`、`setBitOrder` には `spi::BitOrder::MsbFirst` または
 `spi::BitOrder::LsbFirst` を渡す。master の `MasterAccessConfig` と slave の `SlaveBusConfig` で共通。
 wire 上では SPI mode が 0〜3、bit order が MSB first = 0、LSB first = 1。
 列挙子の範囲外を設定した場合、master の `setConfig` と `beginAccess`、slave の `init` と
-`beginAccess` は `INVALID_ARGUMENT` を返す。
+`startListening` は `INVALID_ARGUMENT` を返す。
 Arduino の同名型と区別するため、利用例では `m5::hal::v2::spi::BitOrder` のように名前空間を明示する。
 
 ## コントローラの占有
@@ -177,6 +197,8 @@ SPI masterの論理割当、standalone SPI slave、provider固有direct APIに�
 external claim を取得し、利用を止めてから `releaseClaimedController(controller)` で返す。
 claim / release は同じkindのAccessを一つも保持していない箇所で呼ぶ。commitは
 allocation lockを保持したままbus lockを待つため、window内からのclaim / releaseはlock順を逆転させる。
+使用中の判定 (生きている master をすべて数える・`BUSY` になる条件・数えられない backend) は I2C と同じで、
+[i2c_slave.md](i2c_slave.md) §コントローラの占有 に書く。
 
 `SlaveBusConfig::controller` は claim が返した **0 起点の controller index** を受ける。ESP-IDF の
 生の `spi_host_device_t` ではない。ESP-IDF backend は内部で `SPI2_HOST + controller` へ変換し、
@@ -184,7 +206,7 @@ flash / PSRAM 用の `SPI1_HOST` はプールにも slave にも含めない。
 
 ```cpp
 auto claim = M5_Hal.SPI.claimController();  // 既定 = Auto
-if (!claim.has_value()) { /* 全コントローラ使用中、または不適格 */ }
+if (!claim.has_value()) { /* 全コントローラ使用中、不適格、または BUSY (バスの構築・close の途中) */ }
 
 auto cfg = spi::SlaveBusConfig{}
     // pins / mode ...
@@ -205,18 +227,15 @@ if (slave_bus.close().has_value()) {
 claim 経由を推奨する。`-1` 以外の負値と、存在しない controller index は `init()` が
 `INVALID_ARGUMENT` で拒否する。
 
-外部で初期化するESP-IDF hostは、**`spi_bus_initialize()`より前**に対応controllerをclaimする。
-現行のportable/native `acquire`はこのhost束縛を公開しない。必要な実装者は`Bus_espidf`のdirect APIを使い、
-claimをexternal hostの全寿命にわたってcaller-ownedに保つ。終了順序はdirect busの`close()`、外部
-`spi_bus_free()`、`SPI.releaseClaimedController(controller)`である。`close()`はM5HAL内部の
-device / worker利用だけを止め、caller-owned hostをfreeせずclaimも返さない。`SPI1_HOST`、範囲外host、
-hostとcontrollerの不一致はdirect初期化を`INVALID_ARGUMENT`で拒否する。
+HAL の外で ESP-IDF host を使う場合は、**`spi_bus_initialize()`より前**に対応controllerをclaimし、
+HAL の master の割当から外す。claim は外部で host を使う間ずっと保ち、`spi_bus_free()` の後に
+`SPI.releaseClaimedController(controller)` で返す。その host を HAL の master として使うことはできない。
 
 ## SPI slave
 
 SPI slave は address phase や clock stretch を持たず、master がclockを供給する前にslave側が送信予定dataを
-用意する必要がある。正準APIはcaller-owned SPSC queueを持つ`SpiSlaveAccessor`である。Access lifecycleの契約は
-[slave_queue.md](slave_queue.md) §Access lifecycle と同一。SPI固有のqueue API名は`write()` / `txFrames()`
+用意する必要がある。正準APIはcaller-owned SPSC queueを持つ`SpiSlaveAccessor`である。受付の開始・停止の契約は
+[slave_queue.md](slave_queue.md) §Listening lifecycle と同一。SPI固有のqueue API名は`write()` / `txFrames()`
 (TX preload) と`read()` / `rxFrames()` (RX取得) で、CS受付単位が一つのAccessに対応する。local queue I/OはAccess外でも
 利用できるため、停止後のRX drainと次回Access用TX preloadが可能である。
 ESP-IDF backend は全二重 `spi_slave` driver を使う。半二重の `spi_slave_hd` は classic ESP32 が
@@ -235,7 +254,7 @@ publishされ、`FrameMetadata::wire_bytes`と`stored_bytes`で実clock量と保
 ESP-IDF backendはcallback受付と新規transactionを先に閉じてからworkerを有界停止する。安全なreset/freeが
 可能なIDF capabilityはversion gateし、CS low中に安全なhard abortができない場合は`UNSUPPORTED`を返して
 close後へcleanupをdeferする。この失敗後はBusをpersistent brokenとし、`close()`後の再initまで
-後続`beginAccess()`を`IO_ERROR`で拒否する。終了APIが返った後にbackendがcaller-owned queueへ触れてはならない。
+後続`startListening()`を`INVALID_STATE`で拒否する。終了APIが返った後にbackendがcaller-owned queueへ触れてはならない。
 一記述子workerでは、完了descriptorを回収して次をqueueするまで次のCS frameを受けられない。連続frameを
 送るmasterはbackend/boardに必要なCS high時間を確保する。必要なCS high時間はportable APIでは固定せず、
 対象boardとbackendのverification fixtureが規定する。
@@ -346,6 +365,34 @@ statusを実数付きの`Complete`またはエラー付きの`Aborted`に更新�
 その開始前にエラーを返す。`transferBusy()`で回収した場合も、次の転送または`endAccess()`に
 エラーを一度返す。報告済みのI/Oエラーの後は、バックエンドが復旧できる限り同じAccessで再試行できる。
 
+### 表示の描画を 1 つの Access に束ねる
+
+`lhal_if/v2` の表示の口は、描画を呼ぶたびに Access を開閉する。`DisplayHandle::beginAccess()` /
+`endAccess()` で囲むと、その間の描画は開いている 1 つの Access を共有する。
+
+```cpp
+lhal_if::v2::DisplayAccessGuard scope{display};
+if (scope.ok()) {
+    display.fillRect(rect, color);
+    display.writeRect(x, y, image);
+    auto st = scope.finish();  // 範囲の中の最初のエラー、無ければ終了のエラー
+}
+```
+
+- 入れ子は数え、最も外の対だけがバスを開閉する。範囲の外の描画は従来どおり 1 回ごとに開閉する。
+- 取得の待ち方と排他は描画 1 回と同じで、既定では期限なしで待つ。範囲は開いたタスクだけが使う
+  (例外: C++ `display::StripSession` の `SpiPipeline` モードが内部の排他で直列化する範囲では、
+  `borrow()` / `commit()` に限り他タスクから SPI DMA 転送の進行を行える。セッションの開始 (`beginFrame()`)・
+  `endFrame()`・`finish()` およびデストラクタによる Access 終了は開いたタスクに限る)。
+- 範囲の間はバスを占有する。SD カード等、同じバスの別のデバイスを使う前に範囲を閉じる。
+- 範囲の中の最初のエラー (`BUSY` を除く) は最も外の `endAccess()` まで持ち越され、以後の描画は何もせず
+  同じエラーを返す。エラーの後、描画に渡した画素は、範囲を閉じて次の最も外の `beginAccess()` が
+  `OK` を返すまで保持する。
+- 束ねる口を持たない表示 (framebuffer、SDL3、ESP-IDF `esp_lcd` を直接使う表示) では、開始と終了は何もせず
+  `OK` を返す。有無は `hasAccessScope()` で分かる。
+
+契約の正本は `lhal_if/v2/image/display.h` の `begin_access` / `end_access` のコメントである。
+
 ## backend 実装 seam (段階 hook)
 
 provider が実装する protected hook は抽象度の異なる 2 段があり、**どちらか 1 段だけを実装すれば
@@ -423,6 +470,7 @@ MOSI をサンプルする slave (ESP32 初代 slave の CPHA=1 で実測) は�
 **CS deassert 前の SCK 復帰**: 転送の終端では CS deassert の前に SCK を idle level
 (CPOL) へ復帰させ、さらに half period 分の settle を置く (CPHA=1 系は元々 idle で終わるため
 復帰は無遷移)。CS が active clock のまま解除される波形を防ぐ。
+software master の native 回帰 = test_software_spi_wire_order (上の dummy cycle の本数も同じ試験で固定する)。
 
 **DC の遷移タイミング**: phase 境界 (command→address→data) の DC 変更は、直前 phase の
 最終 sample edge から half period 置いてから行う。phase 遷移は最終 edge と同一 poll 内で

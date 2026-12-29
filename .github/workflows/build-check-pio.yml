@@ -160,3 +160,24 @@ jobs:
         if: matrix.run_native_test == 'true'
         working-directory: M5HAL
         run: pio test -e test_native -e test_native_ndebug
+
+      # The real Arduino / ESP-IDF backends against fake SDK drivers.
+      - name: Run framework fake tests
+        if: matrix.run_native_test == 'true'
+        working-directory: M5HAL
+        run: >-
+          pio test -e test_native_arduino_fake
+          -e test_native_espidf_fake
+          -e test_native_espidf_fake_be
+          -e test_native_espidf_fake_i2c_master_gen4
+          -e test_native_espidf_fake_i2c_master_gen4_c3
+          -e test_native_espidf_fake_i2c_master_gen4_xtal
+          -e test_native_espidf_fake_i2c_master_gen5
+          -e test_native_espidf_fake_spi_slave
+          -e test_native_espidf_fake_spi_master
+          -e test_native_espidf_fake_uart
+          -e test_native_espidf_fake_uart_idf6
+          -e test_native_espidf_fake_usb_uart
+          -e test_native_espidf_fake_registry_gate
+          -e test_native_registry_gate
+          -e test_native_freertos_1khz

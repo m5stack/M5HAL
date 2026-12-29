@@ -228,14 +228,14 @@ yield スピンの予算を反復回数で見積もってはならない理由�
   kind と同一規約 ([variants.md](variants.md))。入力はそれぞれ
   `M5HAL_CONFIG_VARIANT_RUNTIME{,_MUTEX,_TASK,_EVENT}`で明示指定できる。入力の`NONE`はoverrideなしを
   意味する一方、選択結果には **NONE fallback は無い**: stub が 4 sub-kind
-  全てを常に申告するため選択は必ず成立し、 不成立は `hal/v2/runtime/runtime.hpp` の `#error` で
+  全てを常に申告するため選択は必ず成立し、 不成立は `lhal/v2/hal/runtime/runtime.hpp` の `#error` で
   止める (`bus::IBus` が型として必要なので NONE を許容できない)。
 
 ## early scan (bus kind との違い)
 
 `bus::IBus` は `runtime::Mutex` を **値で内蔵** するため、 runtime の勝者選択 (4 sub-kind 全て)
-は `hal/v2/bus/bus.hpp` より前に完了していなければならない。 そこで runtime kind だけは
-`M5HAL_v2.hpp` 末尾の本 scan ではなく、 **`hal/v2/runtime/runtime.hpp` 内の early scan** で
+は `lhal/v2/hal/bus/bus.hpp` より前に完了していなければならない。 そこで runtime kind だけは
+`M5HAL_v2.hpp` 末尾の本 scan ではなく、 **`lhal/v2/hal/runtime/runtime.hpp` 内の early scan** で
 解決する:
 
 1. framework `_checker.hpp` で検出済みの variant を本 scan と同じ順 (**freertos → arduino →

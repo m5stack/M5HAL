@@ -62,7 +62,7 @@ Span の well-formed 条件は、`size != 0` なら `data` が少なくとも `s
 | API | `src` (供給する) | `dst` (受け取る) |
 |---|---|---|
 | master `transfer(desc, src, dst)` | master が **送信** (TX → ワイヤ) するバイト | master が **受信** (RX ← ワイヤ) するバイト |
-| slave `serve(src, dst)` | slave の **応答** (master の read に返す) | master が **書いた** バイト (slave が受信) |
+| slave `i2c::SlaveAccessor::write(src)` / `read(dst)` | slave の **応答** (master の read に返す) | master が **書いた** バイト (slave が受信) |
 
 ワイヤ上の向きは役割で反転するが、 API 名 (`src` = pull 源 / `dst` = push 先) は不変。 **型が分かれている (`Source` ≠ `Sink`) ため、 向きを取り違えて渡すとコンパイルエラー** になる (逆渡し事故は型で防がれる。 残るは意味の理解だけで、 それがこの規約)。
 
@@ -83,7 +83,7 @@ public:
 }
 ```
 
-- `result_t<T>` = `m5::stl::expected<T, error::error_t>` の alias ([`hal/v2/error.hpp`](../../src/lhal/v2/hal/error.hpp)、 規約は [coding_style.md](../style/coding_style.md) §型選択)
+- `result_t<T>` = `m5::hal::v2::expected<T, error::error_t>` の alias ([`lhal/v2/hal/error.hpp`](../../src/lhal/v2/hal/error.hpp)、 規約は [coding_style.md](../style/coding_style.md) §型選択)
 - **`peek(max_len)`**: cursor 位置から最大 `max_len` bytes を借用 Span として返す。 連続呼び出し (advance を挟まない) では **monotonic non-decreasing** — 前回返した先頭部分のバイト列は不変、 size は減少せず末尾に追加されることがある。 pointer は同一とは限らないが、 内容の整合性は保証
 - **借用 Span の lifetime**: 次の `peek` または `advance` 呼び出しまで有効
 - **空 Span = 現時点の no progress**: `peek` で size 0 の Span が返っても、 それだけでは終端を意味しない。 ringbuffer が空、 stream が idle、 skip 予約の消化待ち、有限 Source の終端などを同じ値で表す。 caller は `eof()` / `closed()` で「今後増えない」かを別途判定する
@@ -190,6 +190,7 @@ stream / frame / remote 系で必要になる粒度は v2 `error_t` に追加済
 | `StreamReader` / `StreamWriter` | `hal/data/stream.hpp` | pull/push 型バイトストリームの最小能力を表す抽象 (§Stream アダプタ)。 UART split accessor 等の transport が実装する |
 | `StreamSource` | 同上 | `StreamReader` を Source に持ち上げるアダプタ。 caller 提供 scratch で `peek` の借用契約を実現 |
 | `StreamSink` | 同上 | `StreamWriter` を Sink に持ち上げるアダプタ。 `reserve` は scratch を貸し出し、 `commit` で write へパススルー |
+| `WaitingFIFO` | `hal/data/waiting_fifo.hpp` | 2 つのタスクの間で相手を待つ FIFO (1 生産者 1 消費者)。`reader()` = 空なら待つ Source、`writer()` = 満杯なら待つ Sink。進みの無い待ちは `timeout_ms` で `TIMEOUT_ERROR`。書く側の `close()` か、省略可能な総量 `total` への到達で終わり、残りを読ませてから `eof()`。どちらも無く書く側が消えたら、残りの後に `BUFFER_UNDERFLOW`。読む側の破棄で書く側は `CLOSED`。待たない `RingFIFO` とは別の型 |
 | `TapReader` / `TapWriter` | `hal/data/tap.hpp` | StreamReader / StreamWriter の観測ミラー装飾。主経路を流れたバイトを mirror (`StreamWriter*`、null 可) へ best-effort 複製 (§Tap 装飾) |
 
 ### Limited 装飾の意義 (partial transfer)
@@ -224,7 +225,7 @@ UART の split accessor (`TxAccessor` / `RxAccessor`、 [uart.md](uart.md)) は�
 `Source::peek` は借用 API (連続 peek で prefix 不変) のため、 consume 型ストリームの上に直接は実装できない。 `StreamSource` は **caller 提供の非所有 scratch buffer** に peek 済み・未 advance のバイトを保持してこれを実現する。
 
 - **idle は空 Span、hard error は error**: データ未着のまま実装側 timeout が切れた `peek` は、 届いた分だけの短い span を返し、 バッファが空のままなら size 0 の span を返す。これは recoverable な no-progress で、 caller は再 peek してよい。 transport の I/O error や invalid state は error path で返す
-- **ブロッキング規約**: 要求 (`max_len`) をバッファで満たせない `peek` は、 不足分を実装側 read で 1 回ブロックして補充する (UART なら first_byte / inter_byte timeout 準拠)。要求が既にバッファ内にあれば即座に返る。 ブロックさせたくない caller は先に `readableBytes` を確認し、 その分だけ peek する
+- **ブロッキング規約**: 要求 (`max_len`) をバッファで満たせない `peek` は、 不足分を実装側 read で 1 回ブロックして補充する (UART なら first_byte / inter_byte timeout 準拠)。不足分を超えて既に届いているバイトは scratch 容量まで一緒に取り込むが、届いていない分は待たない。要求が既にバッファ内にあれば即座に返る。 ブロックさせたくない caller は先に `readableBytes` を確認し、 その分だけ peek する
 - **peek 上限 = scratch 容量**: `peek(max_len)` は scratch 容量までしか返さない (契約は「最大 max_len」 なので適合)。 consumer は短い peek を前提に書く
 - **skip 予約**: バッファを超える `advance` は超過分を予約として保持し、 readable な分を即時読み捨て、 残りは後続の `peek` / `advance` が自動消費する (§Source の stream 系規約)。 予約合計が `SIZE_MAX` を超える advance は §Source の上限規約どおり `INVALID_ARGUMENT` の no-op (adapter は fault しない — 上限内の advance は引き続き有効)
 - **`StreamSink` はパススルー**: `reserve` は scratch を貸し出し (連続 reserve は同一 span で冪等)、 `commit(N)` が scratch 先頭 N byte を `write` する。 writer が N byte 未満しか受理しなかった場合は `TIMEOUT_ERROR` (retryable。 short write の支配的要因は writer 自身の write timeout で、 fatal に見せる `IO_ERROR` より read 側と対称な TIMEOUT_ERROR が適切 — `stream.inl` 参照)。 detached (null writer) への `commit` は黙って捨てず `CLOSED` を返す。short writeだけでなくhard error前にwriterが受理したprefixも`partialWriteAccepted()`から取り込み、`partialCommitAccepted()` (§Sink の契約) 経由で公開する。中継 caller はこれで受理済み分だけ upstream を進め、未受理分を再送しない
@@ -253,7 +254,7 @@ UART の split accessor (`TxAccessor` / `RxAccessor`、 [uart.md](uart.md)) は�
 - Stream 装飾 (`TapReader`, `TapWriter`) は `src/lhal/v2/hal/data/tap.hpp` (同 namespace `m5::hal::v2::data`)
 - 一時バッファ所有 (`memory::TempBuffer`) は [memory.md](memory.md) (namespace `m5::hal::v2::memory`)。 `MemorySource` / `MemorySink` は非所有 view のままとし、所有権を混ぜない。
 - **ファイル名 (拡張子除く) は namespace 末尾と一致** が原則: `data.hpp` ⇔ `…::data` namespace
-- 別 namespace を与えたい派生は `data/<sub>/` のようにディレクトリで階層化する (`hal/v2/data/io.hpp` のように「`data` フォルダ内に別概念を意味するファイル名」 は避ける)
+- 別 namespace を与えたい派生は `data/<sub>/` のようにディレクトリで階層化する (`data/` の下に `io.hpp` を置くように「`data` フォルダ内に別概念を意味するファイル名」 は避ける)
 
 詳細な配置規約は [../reference/directory-layout.md](../reference/directory-layout.md) を参照。
 

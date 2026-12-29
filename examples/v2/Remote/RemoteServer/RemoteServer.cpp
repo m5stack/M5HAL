@@ -211,6 +211,12 @@ void setup()
 
     static m5hal::uart::TxAccessor uart_tx{uart_bus, uart_cfg};
     static m5hal::uart::RxAccessor uart_rx{uart_bus, uart_cfg};
+    // The wire belongs to this server. Keeping the TX Access open lets the
+    // transmit buffer empty while the next frames are prepared; closing it
+    // after every frame would wait until that frame has left the UART.
+    if (!uart_tx.beginAccess().has_value()) {
+        return;
+    }
 
     static m5hal::data::StreamSource wire_src{uart_rx, m5hal::data::DataSpan{rx_scratch, sizeof(rx_scratch)}};
     static m5hal::data::StreamSink wire_snk{uart_tx, m5hal::data::DataSpan{tx_scratch, sizeof(tx_scratch)}};
@@ -254,15 +260,42 @@ static m5hal::remote::RemoteServerAdapter* g_adapter = nullptr;
 #if M5HAL_EXAMPLE_REMOTE_TRANSPORT_USB_JTAG
 #include <driver/usb_serial_jtag.h>
 
+#include <cstring>
+
 static struct JtagReader : public m5hal::data::StreamReader {
+    // The JTAG driver has no arrived-byte count, so readableBytes()
+    // fills this cache without waiting and reports its size; without
+    // it the count stays zero and reception crawls one frame at a time.
+    uint8_t cache[512];
+    size_t head  = 0;
+    size_t count = 0;
+
     m5hal::result_t<size_t> read(m5hal::data::DataSpan dst) override
     {
-        int n = usb_serial_jtag_read_bytes(dst.data, dst.size, pdMS_TO_TICKS(2));
-        return static_cast<size_t>(n > 0 ? n : 0);
+        if (dst.data == nullptr || dst.size == 0) {
+            return static_cast<size_t>(0);
+        }
+        if (count == 0) {
+            int n = usb_serial_jtag_read_bytes(dst.data, dst.size, pdMS_TO_TICKS(2));
+            return static_cast<size_t>(n > 0 ? n : 0);
+        }
+        const size_t n = dst.size < count ? dst.size : count;
+        ::memcpy(dst.data, cache + head, n);
+        head += n;
+        count -= n;
+        if (count == 0) {
+            head = 0;
+        }
+        return n;
     }
     m5hal::result_t<size_t> readableBytes() override
     {
-        return static_cast<size_t>(0);
+        if (count == 0) {
+            head  = 0;
+            int n = usb_serial_jtag_read_bytes(cache, sizeof(cache), 0);
+            count = static_cast<size_t>(n > 0 ? n : 0);
+        }
+        return count;
     }
 } g_jtag_reader;
 
@@ -332,6 +365,12 @@ extern "C" void app_main(void)
     // setup, mono expansion bounce buffers, ...) whose stack depth exceeds the
     // default main-task stack. 8 KiB matches the Arduino loopTask headroom.
     auto serve = [](void*) {
+#if !M5HAL_EXAMPLE_REMOTE_TRANSPORT_USB_JTAG
+        // The wire belongs to this task. Keeping the TX Access open lets the
+        // transmit buffer empty while the next frames are prepared; closing it
+        // after every frame would wait until that frame has left the UART.
+        (void)uart_tx.beginAccess();
+#endif
         while (true) {
             for (int i = 0; i < 50; ++i) {
                 (void)g_adapter->service();

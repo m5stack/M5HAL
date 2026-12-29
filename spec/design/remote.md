@@ -4,9 +4,9 @@
 
 ホスト側のコードから、バイトストリーム (UART / USB CDC 等) の先にあるリモートデバイス上のバス / GPIO を操作するための機構。namespace は `m5::hal::v2::remote` (`src/lhal/v2/hal/remote/`)。
 
-下層は frame mux 多重化層 (`data::MuxFrameEncoder` / `data::MuxFrameDecoder`、`hal/v2/data/mux.hpp`) と [bytecode.md](bytecode.md) の命令列を組み合わせる。**wire 上のフレーム形式 (LEN/KIND/CHECK8/B3/payload、kind 一覧、resync) は [frame.md](frame.md) が正本**。本仕様が定めるのは **frame KIND ごとのメッセージ意味論** (request/response の対応付け、能力交換、データストリーム、エラー伝播、安全境界) である。
+下層は frame mux 多重化層 (`data::MuxFrameEncoder` / `data::MuxFrameDecoder`、`lhal/v2/hal/data/mux.hpp`) と [bytecode.md](bytecode.md) の命令列を組み合わせる。**wire 上のフレーム形式 (LEN/KIND/CHECK8/B3/payload、kind 一覧、resync) は [frame.md](frame.md) が正本**。本仕様が定めるのは **frame KIND ごとのメッセージ意味論** (request/response の対応付け、能力交換、データストリーム、エラー伝播、安全境界) である。
 
-なお `frame` / `bytecode` / `data::mux` は**リモート機構が使う独立プロトコル層**であり、remote 配下ではなく `hal/v2/` 直下に置く (単体テスト・build fence を持つ公開面。ソース配置は host 側 = `variants/frameworks/remote/`、protocol 契約と server 側 = `hal/v2/remote/` という 3 責務で分かれる)。
+なお `frame` / `bytecode` / `data::mux` は**リモート機構が使う独立プロトコル層**であり、remote 配下ではなく `src/lhal/v2/hal/` の下 (`frame/`・`bytecode/`・`data/mux.hpp`) に置く (単体テスト・build fence を持つ公開面。ソース配置は host 側 = `variants/frameworks/remote/`、protocol 契約と server 側 = `lhal/v2/hal/remote/` という 3 責務で分かれる)。
 
 ```
 host                                      device
@@ -67,6 +67,9 @@ B3 (= stream_id)** で表現し、別系統のchannel-id枠、CRC16形式、管�
 - `MuxFrameEncoder::writeFrame(kind, b3, payload)` が 1 メッセージ = 1 フレームを内部バッファへ encode し、`pump()` が出力 Source を介して wire Sink へ流す。writeFrame 系は `result_t<void>` で失敗理由を返す (allocator 未束縛 = `INVALID_STATE`、allocator 枯渇・block queue 満杯 = `OUT_OF_RESOURCE`、wire 形式違反 = encode 層のエラーをそのまま伝播)。呼び出し側は独自のエラー code へ読み替えず伝播する
 - `MuxFrameDecoder::pump(wire_rx)` が wire からフレームを取り出し、`Data` フレームは stream_id 対応の Sink へ demux、それ以外の KIND は frame handler コールバックへ渡す
 - `MuxFrameDecoder::pump(wire_rx)` は 1 呼び出しあたり最大 `kPumpMaxFramesPerCall = 32` frame で返る。密なインバウンドイベント列で応答待ち側へ制御が戻らなくなる livelock の防止が目的
+- `pump(wire_rx)` が wire を待つのは**最初の 1 frame だけ**で、待つのもその frame の不足分だけである。1 つでも進んだ後は、次の frame が届き切っていなければ待たずに返る。呼び出し側は pump の合間に `Credit` と応答を送るので、待ち続けると相手の送信枠が尽きる
+- device から host へ流す stream は、読み取りと wire への送出が重なるように 4 frame ごとに `Server::poll()` から戻る
+- **UART を wire に使うサーバは `TxAccessor` の Access を開いたまま保つ** (wire はサーバが専有する)。frame ごとに Access を閉じると、そのたびに物理送信の完了を待ち、送信バッファが先行投入に使われない。Access の取得と解放は同じタスクで行う
 - 最大 `kMaxStreams` (16) のデータストリーム
 - **フロー制御**: 2 層構造。ハードな backpressure は従来どおり Source/Sink の `reserve`/`commit` が短く返すことで伝わる (受信側が詰まると decoder が wire を advance せず送信が滞る)。加えて `RemoteSession` / `RemoteServerAdapter` / `RemoteWireService` は **credit 通知** (`Credit` KIND、[frame.md](frame.md)) を自動送出する:
   - B3 = 受け入れ可能な Data frame 数の**絶対値** (受信側 Temp pool で単独確保できるブロック数と、block-mode stream の残キュースロット (`BlockSource::kMaxBlocks = 32` 基準、active な block stream の最小値) の小さい方。255 で飽和。heap fallback 分は数えない)
@@ -86,6 +89,8 @@ B3 (= stream_id)** で表現し、別系統のchannel-id枠、CRC16形式、管�
   - **stream 別の受信キュー深さ**: 受信側は破棄中を除く active な block-mode stream について、`ack` の直後に `[count:u8]([stream_id:u8][queued_blocks:u8])*count` を付加する。`count` の上限は 16、各 `queued_blocks` は 255 で飽和する。掲載する stream が 0 本なら `ack` の 2 byte だけを送る
   - 送信側は掲載された ready stream のうち推定キュー深さが最小のものを優先し、同じ深さならラウンドロビンで選ぶ。送出のたびに推定深さを 1 増やす。未掲載の stream は低優先で送出できる。payload が 0〜2 byte、`count` が 0 または 16 超、あるいは指定された組数に対して長さが不足する場合は、全 stream の推定深さを 0 に戻す。空き数と、先頭 2 byte が揃っている場合の `ack` は引き続き適用する
   - 送信側の `MuxFrameEncoder::pump()` は出力キューの末尾 2 ブロックを制御用に予約する。`Data` の送出中も `Request`、`Ping`、`Credit` などをキューに積める
+  - サーバが送る受信 `Data`・遅延した `Response`・worker の完了・GPIO の変化の `Event` も同じ 2 ブロックを残し、足りなければ次の周回で送る。`Credit` は最後の 1 ブロックだけを残す (2 ブロックを残すと、`Data` がキューを埋め続ける間 `Credit` が出ず、相手の送信が止まる)。キューが満杯のとき `Pong` は送らずに省く (後の `Ping` に答えられる)
+  - 出力キューが 32 ブロックすべて満杯のときに到着した応答要の同期 `Request` と `HelloReq` は、実行を始めずに固定長リング (最大 4 件、ヒープ確保なし) へ保留し、1 ブロック以上空いた (31 ブロック以下になった) `poll()` で先頭から実行・応答する (5 件目で `OUT_OF_RESOURCE`)。保留キューが空でない間の後続 `Request` (worker 対象・NORESP を含む) も投入順を保つため末尾へ積む (応答順は従来どおり保証しない)。保留中の `Request` の入場予算は受信時刻から数え、応答要の `seq` は `Pong` の保持中一覧に載る。TX を伴う `BusStreamTransfer` が保留されている間、その `stream_id` 宛ての未登録 `Data` は破棄せず wire 上に留める (`HelloReq` 保留中・遅延リセット中は旧セッションの `active` ストリームより優先して留める)。`HelloReq` は受信時点で旧セッションの epoch 進行・active seq・保留要求を破棄し、`HelloResp` の送出まで旧セッションの stream 処理と GPIO `Event` を止める。スクリプト実行中に再入した `Request`・`HelloReq` も同様に保留し、実行中スクリプトの応答枠を `Ping` / `Control` が奪わないようにする。接続切断 (`resetConnection()`) 時は保留要求を破棄する
 
 ### TCP トランスポート
 
@@ -113,7 +118,7 @@ POSIX では `PosixRemoteConnectionCore` が `WireDump`/`Tap` 装飾を付加す
   `host:port` および括弧付き IPv6 `[addr]:port` を受理)、device = `remote::BsdTcpRemoteServer` (listen/accept)。確立後は対称。
 - **マルチ接続**: `BsdTcpRemoteServer` は接続ごとに独立の `Server` (bus_id 名前空間・
   capabilities) と `ServerBusPool` を持ち、物理バスのみ `ServerPhysicalBusPool` で共有する。
-  物理枠は全種別合計で `M5HAL_CONFIG_REMOTE_SERVER_BUS_MAX`（既定 16）。各接続の wire ID は種別ごとに 4 枠。
+  物理枠は全種別合計で `M5HAL_CONFIG_REMOTE_SERVER_BUS_MAX`（既定 16）。各接続の wire ID は種別ごとに 4 枠、全種別の合計で 8 枠。
   各物理枠は機器側 `Hal` の view から取得したハンドルを保持する。runner 登録中は機器側の `end()` が `BUSY` を返す。
   同一種別・同一 pin_config (wire 正規形のバイト一致) は refcount 共有、pin 一致・設定不一致は
   `INVALID_STATE`。スクリプト実行は単一 service ループでフレーム単位に直列化される。
@@ -271,7 +276,7 @@ Response = [status:i8][resp_flags:u8][error_offset:LenVar if status != OK]
 `ScriptRunConfig::max_remote_delay_ms` の既定は 50 ms。接続先の `Server::Config::max_delay_ms` に合わせて指定できる。
 
 - 各 Request は入力から連続する完全な命令を取り出し、エンベロープを含めて 1 フレームに収める。チャンクの末尾は入力の終わりとして扱う。短い `DelayMs`、`DelayUs`、`I2cWaitReady` の最大待ち時間を合算し、合計が閾値を超える手前で分割する。
-- 単体で閾値を超える `DelayMs` は、先行 Request の成功を確認してからホストで待ち、後続の命令を送る。`ScriptRunConfig::delay_fn` にはミリ秒を渡し、省略時は `m5::utility::delay` を使う。
+- 単体で閾値を超える `DelayMs` は、先行 Request の成功を確認してからホストで待ち、後続の命令を送る。`ScriptRunConfig::delay_fn` にはミリ秒を渡し、省略時は `runtime::delayMs` を使う。
 - 1 命令のサイズが 251 byte を超える場合、または単体の `DelayUs`・`I2cWaitReady` が閾値を超える場合は `INVALID_ARGUMENT` を返す。
 - `BusAccessBegin` から対応する `BusAccessEnd` までの間に分割またはホスト待機が必要になると `INVALID_STATE` を返す。
 - 送信とホスト待機の前にスクリプト全体の命令境界、分割可否、末尾での CS 閉鎖を検査する。切り詰めは `BUFFER_UNDERFLOW`、開いたままの CS は `INVALID_STATE` を返す。
@@ -293,9 +298,10 @@ Response = [status:i8][resp_flags:u8][error_offset:LenVar if status != OK]
   2. `Config::stream_quarantine_ms` の保険タイマー (既定 6000ms、無活動タイマー)。終端フレーム自体が失われる wire ノイズ等のケースを回収する。server 側の pending timeout もチャンク毎に活動時刻を更新する無活動タイマーであり (固定寿命ではない)、host 側もそれに合わせて検疫中の id 宛 `Data` を観測するたびにこのタイマーを更新する — さもないと進行の遅い転送が固定期限より先に切れて再利用ハザードが再発する
   3. `hello()` の成功。セッション再確立で全検疫を一掃する。**`reset()` は検疫を一掃しない**: host 実装は device のリセット応答を待たない fire-and-forget であり (上記 `Control` の項)、送出できたことは device が旧転送を停止した証拠にならない
   - 16 本すべてが検疫中の間は `attachStream` が新規割当を拒否し `0xFF` を返す (静かな id 再利用より安全側)
-- 接続喪失の検出は `ping` の失敗、または下層 stream のエラーによる。tag 3 対応 peer に対しては、host が一定周期で監視 `Ping` を 1 通ずつ送出し、対応する `Pong` payload（server が decode 済み〜出力 FIFO 投入前まで保持中の `seq` 一覧）で往復生存と要求喪失を判定する（片方向 `Event` の受信では `Ping` を止めない）。対応 peer の非 stream 転送では remote バス層の `wire_ms` 加算を行わず、セッションの `response_timeout_ms` に一本化する。stream 転送を含むすべての要求で、相手の沈黙はセッションの `response_timeout_ms` から決まる期限で検出する: 連続する 2 回の監視 `Ping` のどちらにも、対応する `Pong` が `response_timeout_ms` 以内に届かなければ沈黙とみなす (`Pong` の喪失 1 回は次の監視 `Ping` で救済される)。転送の長さから求めた `wire_ms` は転送全体の上限にだけ使い、監視 `Ping` の周期と沈黙の検出には使わない。
+- 接続喪失の検出は `ping` の失敗、または下層 stream のエラーによる。tag 3 対応 peer に対しては、host が一定周期で監視 `Ping` を 1 通ずつ送出し、対応する `Pong` payload（server が decode 済み〜出力 FIFO 投入前まで保持中の `seq` 一覧）で往復生存と要求喪失を判定する（片方向 `Event` の受信では `Ping` を止めない）。対応 peer の非 stream 転送では remote バス層の `wire_ms` 加算を行わず、セッションの `response_timeout_ms` に一本化する。stream 転送を含むすべての要求で、相手の沈黙はセッションの `response_timeout_ms` から決まる期限で検出する: 連続する 2 回の監視 `Ping` のどちらにも、対応する `Pong` が `response_timeout_ms` 以内に届かなければ沈黙とみなす (`Pong` の喪失 1 回は次の監視 `Ping` で救済される)。転送の長さから求めた `wire_ms` は下の呼び出しの期限にだけ使い、監視 `Ping` の周期と沈黙の検出には使わない。相手の出力キューが満杯の間は `Pong` が省かれるため、相手が動作中でも `ping` や沈黙の検出が `TIMEOUT_ERROR` になることがある。
+- 受信を伴う stream の呼び出しの期限は、その stream の受信データを Sink が最後に受け取った時点から数える (最初の 1 byte までは呼び出しの開始から)。データが届き続ける限り、回線が遅くても `TIMEOUT_ERROR` にならず、全体の所要時間に上限は無い。他の stream の `Data`・`Credit`・`Pong`・`Event` では延びない。送信だけの転送と、送信枠を待つ間の期限は変わらない。
 - 対応する `Pong` が `response_timeout_ms` 以内に届かなければ、処理中の要求が残っていても次の監視 `Ping` を送れる。監視には現在待っている `Ping` と seq が一致する `Pong` を使う。
-- ホストは同じバス種別・バス ID 宛てのストリームを送受信の方向にかかわらず順番に送る。バス種別または ID が異なるストリームは同時に進行できる。並列ストリームは送信枠を取得した時点でホストの入場期限と入場予算の残り時間を確認する。入場期限が切れた要求は送信せず `TIMEOUT_ERROR` を返す。送信後は要求ごとに、セッションの応答待ちとその呼び出しの応答待ちの長い方を転送全体の上限とする。相手の沈黙は、この上限とは別に、上の監視 `Ping` で検出する。
+- ホストは同じバス種別・バス ID 宛てのストリームを送受信の方向にかかわらず順番に送る。バス種別または ID が異なるストリームは同時に進行できる。並列ストリームは送信枠を取得した時点でホストの入場期限と入場予算の残り時間を確認する。入場期限が切れた要求は送信せず `TIMEOUT_ERROR` を返す。送信後は要求ごとに、セッションの応答待ちとその呼び出しの応答待ちの長い方を、呼び出しの期限とする (受信を伴う stream の数え方は上のとおり)。相手の沈黙は、この上限とは別に、上の監視 `Ping` で検出する。
 - wire 上の破損からの再同期は frame codec の Delimiter / resync が担う ([frame.md](frame.md) §decode の意味論)
 
 ## server の実行モデル
@@ -511,7 +517,7 @@ host の GPIO read は通信せずキャッシュを読む。device 側で購読
   保持できない場合は、terminal `Response` のblockを先に予約してsnapshot `Event` を省略する。これにより
   subscribeの成立可否は必ず`Response`でhostへ届き、best-effort eventがhost timeoutを引き起こさない。
   stream transferでResponseが遅延する間もencoderの最終1枠をResponse用に空け、GPIO eventは保留せず省略する
-- **通知はベストエフォート**: event は応答確認を持たず、送信失敗時の再送もない
+- **通知はベストエフォート**: event は応答確認を持たず、送信後の再送もない。出力キューに空きが無ければ変化を読まずに待ち、空いた後に前回通知した値と比べて送る (その間に元へ戻った変化は届かない)
 - **観測対象ピンの入力有効化は利用者の責務**: subscribe / port read はピンの pad 設定を**暗黙に変更しない**
   (ユーザーが指示していない GPIO モード変更を勝手に行わないという設計方針)。
   入力バッファが無効なピン (例: ESP32 は電源投入後 IE=0 がデフォルト) は物理レベルに関わらず

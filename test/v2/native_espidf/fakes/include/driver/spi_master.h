@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 #pragma once
 
+#include <driver/gpio.h>
 #include <esp_err.h>
 #include <freertos/FreeRTOS.h>
 
@@ -19,10 +20,14 @@ constexpr uint32_t SPI_DEVICE_BIT_LSBFIRST = (1u << 0) | (1u << 1);
 constexpr uint32_t SPI_DEVICE_3WIRE        = 1u << 2;
 constexpr uint32_t SPI_DEVICE_HALFDUPLEX   = 1u << 4;
 constexpr uint32_t SPI_DEVICE_NO_DUMMY     = 1u << 6;
+constexpr uint32_t SPI_TRANS_MODE_DIO      = 1u << 0;
+constexpr uint32_t SPI_TRANS_MODE_QIO      = 1u << 1;
 constexpr uint32_t SPI_TRANS_USE_TXDATA    = 1u << 3;
 // Same bit as the SDK: the transaction is the `base` of a spi_transaction_ext_t
 // and the driver reads `dummy_bits` from the extension.
 constexpr uint32_t SPI_TRANS_VARIABLE_DUMMY = 1u << 7;
+constexpr uint32_t SPICOMMON_BUSFLAG_MASTER = 1u << 1;
+constexpr uint32_t SPICOMMON_BUSFLAG_QUAD   = 1u << 3;
 
 struct spi_bus_config_t {
     int mosi_io_num;
@@ -94,11 +99,15 @@ using spi_device_handle_t = spi_device_t*;
 namespace lhal_hostharness {
 
 struct FakeSpiMaster {
-    bool bus_initialized                      = false;
-    bool device_added                         = false;
-    bool bus_acquired                         = false;
-    bool half_duplex_both_supported           = false;
-    uint32_t device_flags                     = 0;
+    bool bus_initialized            = false;
+    bool device_added               = false;
+    bool bus_acquired               = false;
+    bool half_duplex_both_supported = false;
+    uint32_t device_flags           = 0;
+    uint32_t bus_flags              = 0;
+    int bus_quadwp_io_num           = -1;
+    int bus_quadhd_io_num           = -1;
+    std::vector<uint32_t> tx_flags;
     size_t bus_max_transfer                   = 0;
     size_t dma_max_bits                       = 1u << 18;
     size_t queue_capacity                     = 0;
@@ -118,6 +127,18 @@ struct FakeSpiMaster {
     std::vector<uint8_t> transmitted;
     std::vector<uint8_t> variable_dummy_bits;  ///< dummy_bits of each SPI_TRANS_VARIABLE_DUMMY transaction.
     std::vector<std::string> call_order;
+    /// GPIO sampled at every send (-1: none). Point it at the D/C pin to see
+    /// which level each phase went out with.
+    int level_watch_pin = -1;
+    /// One entry per send while a pin is watched: {"meta" | "poll_data" |
+    /// "queue", level of the watched pin at that moment}. "meta" is a polled
+    /// command or address phase (SPI_TRANS_USE_TXDATA).
+    std::vector<std::pair<std::string, int>> level_at_send;
+    size_t acquire_count         = 0;
+    size_t release_count         = 0;
+    size_t invalid_acquire_count = 0;  ///< Acquired while held (the SDK would never return) or otherwise invalidly.
+    size_t invalid_release_count = 0;  ///< Released while not held, with transactions queued, or without a device.
+    esp_err_t next_acquire_error = ESP_OK;  ///< Returned once by the next spi_device_acquire_bus.
 };
 
 inline FakeSpiMaster& fakeSpiMaster()
@@ -128,12 +149,18 @@ inline FakeSpiMaster& fakeSpiMaster()
 
 inline void resetSpiMaster()
 {
-    fakeSpiMaster() = {};
+    fakeSpiMaster()      = {};
+    gpioConfigCalledMask = 0;
+    gpioDirectionHook    = nullptr;
 }
 
 inline bool validSpiMasterLengths(const FakeSpiMaster& state, const spi_transaction_t& transaction)
 {
     if (transaction.length > state.dma_max_bits || transaction.rxlength > state.dma_max_bits) {
+        return false;
+    }
+    // ESP-IDF v6.0 and later reject this on several chips (SPI_LL_TX_MINI_EXTRA_BITS == 2).
+    if (transaction.length % 8u == 1u) {
         return false;
     }
     if ((state.device_flags & SPI_DEVICE_HALFDUPLEX) != 0) {
@@ -142,9 +169,21 @@ inline bool validSpiMasterLengths(const FakeSpiMaster& state, const spi_transact
     return transaction.rxlength <= transaction.length;
 }
 
+// Samples the watched pin as the wire would see it when this send starts.
+// Both GPIO write paths of the fake (driver call and LL) keep gpioHighMask.
+inline void recordLevelAtSend(FakeSpiMaster& state, const char* kind)
+{
+    const int pin = state.level_watch_pin;
+    if (pin < 0 || pin >= 64) {
+        return;
+    }
+    state.level_at_send.emplace_back(kind, static_cast<int>((gpioHighMask >> static_cast<unsigned>(pin)) & 1u));
+}
+
 inline void captureSpiMasterData(FakeSpiMaster& state, const spi_transaction_t& transaction)
 {
     state.data_lengths.emplace_back(transaction.length, transaction.rxlength);
+    state.tx_flags.push_back(transaction.flags);
     if (transaction.tx_buffer != nullptr) {
         auto* bytes       = static_cast<const uint8_t*>(transaction.tx_buffer);
         const size_t size = transaction.length / 8u;
@@ -164,8 +203,11 @@ inline esp_err_t spi_bus_initialize(spi_host_device_t, const spi_bus_config_t* c
     if (state.bus_initialized) {
         return ESP_ERR_INVALID_STATE;
     }
-    state.bus_initialized  = true;
-    state.bus_max_transfer = config->max_transfer_sz;
+    state.bus_initialized   = true;
+    state.bus_max_transfer  = config->max_transfer_sz;
+    state.bus_flags         = config->flags;
+    state.bus_quadwp_io_num = config->quadwp_io_num;
+    state.bus_quadhd_io_num = config->quadhd_io_num;
     state.call_order.emplace_back("spi_bus_initialize");
     return ESP_OK;
 }
@@ -212,18 +254,28 @@ inline esp_err_t spi_bus_remove_device(spi_device_handle_t)
 inline esp_err_t spi_device_acquire_bus(spi_device_handle_t device, TickType_t wait)
 {
     auto& state = lhal_hostharness::fakeSpiMaster();
+    if (state.next_acquire_error != ESP_OK) {
+        const auto err           = state.next_acquire_error;
+        state.next_acquire_error = ESP_OK;
+        return err;
+    }
     if (device == nullptr || !state.device_added || state.bus_acquired || !state.queued.empty() ||
         wait != portMAX_DELAY) {
+        ++state.invalid_acquire_count;
         return ESP_ERR_INVALID_ARG;
     }
+    ++state.acquire_count;
     state.bus_acquired = true;
     state.call_order.emplace_back("spi_device_acquire_bus");
     return ESP_OK;
 }
 
-inline void spi_device_release_bus(spi_device_handle_t)
+inline void spi_device_release_bus(spi_device_handle_t device)
 {
-    auto& state        = lhal_hostharness::fakeSpiMaster();
+    auto& state = lhal_hostharness::fakeSpiMaster();
+    if (device == nullptr || !state.device_added || !state.bus_acquired || !state.queued.empty())
+        ++state.invalid_release_count;
+    ++state.release_count;
     state.bus_acquired = false;
     state.call_order.emplace_back("spi_device_release_bus");
 }
@@ -268,6 +320,7 @@ inline esp_err_t spi_device_queue_trans(spi_device_handle_t device, spi_transact
     state.queued.push_back(transaction);
     state.max_queued = std::max(state.max_queued, state.queued.size());
     state.call_order.emplace_back("queue");
+    lhal_hostharness::recordLevelAtSend(state, "queue");
     return ESP_OK;
 }
 
@@ -307,6 +360,10 @@ inline esp_err_t spi_device_polling_transmit(spi_device_handle_t device, spi_tra
         return ESP_ERR_INVALID_ARG;
     }
     state.call_order.emplace_back("polling_transmit");
+    if ((transaction->flags & SPI_TRANS_USE_TXDATA) != 0) {
+        state.tx_flags.push_back(transaction->flags);
+        lhal_hostharness::recordLevelAtSend(state, "meta");
+    }
     if ((transaction->flags & SPI_TRANS_VARIABLE_DUMMY) != 0) {
         const auto* ext = reinterpret_cast<const spi_transaction_ext_t*>(transaction);
         state.variable_dummy_bits.push_back(ext->dummy_bits);
@@ -319,6 +376,7 @@ inline esp_err_t spi_device_polling_transmit(spi_device_handle_t device, spi_tra
             state.next_poll_data_error = ESP_OK;
             return err;
         }
+        lhal_hostharness::recordLevelAtSend(state, "poll_data");
         lhal_hostharness::captureSpiMasterData(state, *transaction);
     }
     return ESP_OK;

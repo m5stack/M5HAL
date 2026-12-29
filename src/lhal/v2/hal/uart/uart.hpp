@@ -625,7 +625,7 @@ public:
         return _inOperationAccess();
     }
 
-    result_t<bus::TransferStatus> getLastTransferStatus(void) const;
+    [[nodiscard]] result_t<bus::TransferStatus> getLastTransferStatus(void) const;
 
     result_t<size_t> write(data::ConstDataSpan src_bytes) override;
     size_t partialWriteAccepted() const override
@@ -728,7 +728,7 @@ public:
         return _inOperationAccess();
     }
 
-    result_t<bus::TransferStatus> getLastTransferStatus(void) const;
+    [[nodiscard]] result_t<bus::TransferStatus> getLastTransferStatus(void) const;
 
     [[nodiscard]] result_t<size_t> read(data::DataSpan dst_bytes) override;
     [[nodiscard]] result_t<size_t> read(data::Sink& dst, size_t len);
@@ -861,7 +861,7 @@ public:
         return _tx.inAccess() || _rx.inAccess();
     }
 
-    result_t<bus::TransferStatus> getLastTransferStatus(void) const;
+    [[nodiscard]] result_t<bus::TransferStatus> getLastTransferStatus(void) const;
 
     result_t<size_t> write(data::ConstDataSpan src_bytes);
     result_t<size_t> write(data::Source& src, size_t len);
@@ -1229,8 +1229,8 @@ struct BusTraits {
                current.pin_rts == requested.pin_rts && current.pin_cts == requested.pin_cts &&
                current.rx_buffer_size == requested.rx_buffer_size && current.tx_buffer_size == requested.tx_buffer_size;
     }
-    /*! @brief Pull-registration hook (see `i2c::BusTraits::registerLocal`). */
-    static result_t<void> registerLocal(bus::LocalBackend& backend);
+    /*! @brief Pull-registration hook (see `i2c::BusTraits::registerLocalPortable`). */
+    static result_t<void> registerLocalPortable(bus::LocalBackend& backend);
 };
 
 /*!

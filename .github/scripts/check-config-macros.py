@@ -98,6 +98,10 @@ LEGACY_INPUT_MIGRATIONS = {
         "LHAL_CONFIG_I2C_SOFTWARE_STALL_LIMIT_DEFAULT_US",
         "LHAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US",
     ),
+    "src/m5_hal_config.hpp": (
+        "M5HAL_CONFIG_I2C_SOFTWARE_STALL_LIMIT_DEFAULT_US",
+        "M5HAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US",
+    ),
 }
 
 RESERVED_OUTPUT_GUARDS = {
@@ -366,6 +370,12 @@ def main() -> int:
         for index, line in enumerate(self_lines[legacy_declaration_start:], legacy_declaration_start + 1)
         if line == "}"
     )
+    legacy_pattern = re.compile(
+        r"(?:(?<=[-/]D)|(?<![A-Z0-9_]))("
+        + "|".join(re.escape(name) for name in sorted(LEGACY_NAMES, key=len, reverse=True))
+        + r")(?![A-Z0-9_])"
+    )
+    all_m5hal_prefix = all(name.startswith("M5HAL_") for name in LEGACY_NAMES)
     scan_roots = [ROOT, *(root.resolve() for root in args.extra_git_root)]
     for scan_root in scan_roots:
         for path in tracked_and_untracked_files(scan_root):
@@ -376,23 +386,22 @@ def main() -> int:
             ):
                 continue
             text = path.read_text(encoding="utf-8", errors="ignore")
-            for name in sorted(LEGACY_NAMES):
-                token = re.compile(
-                    rf"(?:(?<=[-/]D)|(?<![A-Z0-9_])){re.escape(name)}(?![A-Z0-9_])"
-                )
-                if not token.search(text):
+            if all_m5hal_prefix and "M5HAL_" not in text:
+                continue
+            if not legacy_pattern.search(text):
+                continue
+            is_self = path.resolve() == self_path
+            for line_no, line in enumerate(text.splitlines(), 1):
+                if is_self and legacy_declaration_start <= line_no <= legacy_declaration_end:
                     continue
-                for line_no, line in enumerate(text.splitlines(), 1):
-                    if (
-                        path.resolve() == self_path
-                        and legacy_declaration_start <= line_no <= legacy_declaration_end
-                    ):
-                        continue
-                    if token.search(line):
-                        print(
-                            f"FAILED: {path.relative_to(scan_root)}:{line_no}: legacy macro {name}"
-                        )
-                        ok = False
+                if all_m5hal_prefix and "M5HAL_" not in line:
+                    continue
+                hits = sorted({m.group(1) for m in legacy_pattern.finditer(line)})
+                for name in hits:
+                    print(
+                        f"FAILED: {path.relative_to(scan_root)}:{line_no}: legacy macro {name}"
+                    )
+                    ok = False
 
     if not ok:
         return 1

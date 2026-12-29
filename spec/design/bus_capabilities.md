@@ -6,8 +6,15 @@
 `bus::BusCapabilities`として返す。I2C / SPI / UART / I2S / PDM、master / slave、local / remoteで
 同じqueryを使う。
 
+`BusHandle` で束縛した Accessor では、Access 中に `getBus()` から読む。
+
 ```cpp
-const auto caps = acquired_bus->capabilities();
+auto begun = dev.beginAccess();
+if (!begun.has_value()) {
+    return;
+}
+const auto caps = dev.getBus().capabilities();
+(void)dev.endAccess();  // snapshot は Access の後も読める
 if (!caps.supports(m5::hal::v2::bus::BusFeature::MasterTransfer)) {
     return;
 }

@@ -377,7 +377,7 @@ public:
     {
         return _inOperationAccess();
     }
-    result_t<bus::TransferStatus> getLastTransferStatus() const;
+    [[nodiscard]] result_t<bus::TransferStatus> getLastTransferStatus() const;
     [[nodiscard]] result_t<size_t> read(data::DataSpan dst_bytes) override;
     [[nodiscard]] result_t<size_t> read(data::Sink& dst, size_t len);
     [[nodiscard]] result_t<size_t> read(uint8_t* dst, size_t len);
@@ -496,8 +496,8 @@ struct BusTraits {
         return current.pin_clk == requested.pin_clk && current.pin_din == requested.pin_din &&
                current.rx_buffer_size == requested.rx_buffer_size;
     }
-    /*! @brief Pull-registration hook (see `i2c::BusTraits::registerLocal`). */
-    static result_t<void> registerLocal(bus::LocalBackend& backend);
+    /*! @brief Pull-registration hook (see `i2c::BusTraits::registerLocalPortable`). */
+    static result_t<void> registerLocalPortable(bus::LocalBackend& backend);
 };
 
 struct Bus : public bus::FacadeCore<BusTraits> {

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// Narrow executable regression surface for the frozen v0 compatibility API.
+// Narrow executable regression surface for the legacy v0 compatibility API.
 // This is intentionally not a new v0 feature suite: it protects generic
 // behavior that has required a post-release bug fix and can regress while all
 // compile/link fences remain green.
