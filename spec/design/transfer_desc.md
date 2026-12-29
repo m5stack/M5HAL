@@ -89,16 +89,21 @@ SPI は I2C の prefix buffer ではなく、command / address / dummy / D/C pha
 namespace m5::hal::v2::spi {
 
 struct TransferDesc : public bus::ITransferDesc {
-    bool     dc_level_valid;
-    bool     dc_level;
-    uint32_t command;
-    uint32_t address;
-    uint8_t  command_bytes;
-    uint8_t  address_bytes;
-    uint8_t  dummy_cycles;
-    int8_t   command_dc_level;
-    int8_t   address_dc_level;
-    int8_t   data_dc_level;
+    bool     dc_level_valid   = false;
+    bool     dc_level         = true;
+    uint32_t command          = 0;
+    uint32_t address          = 0;
+    uint8_t  command_bytes    = 0;
+    uint8_t  address_bytes    = 0;
+    uint8_t  dummy_cycles     = 0;
+    int8_t   command_dc_level = -1;
+    int8_t   address_dc_level = -1;
+    int8_t   data_dc_level    = -1;
+    bool     override_line_widths = false;  // false: AccessConfig の line_widths を使う
+    PhaseWidths line_widths{};              // override_line_widths が true のときだけ有効
+
+    constexpr TransferDesc& setLineWidths(PhaseWidths value);
+    constexpr TransferDesc& setLineWidths(LaneWidth command_width, LaneWidth address_width, LaneWidth data_width);
 };
 
 }

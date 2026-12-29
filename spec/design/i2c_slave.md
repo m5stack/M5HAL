@@ -158,7 +158,7 @@ allocation lockを保持したままbus lockを待つため、Access内からの
 
 ```cpp
 auto claim = M5_Hal.I2C.claimController();  // 既定 = Auto
-if (!claim.has_value()) { /* 全コントローラ使用中、または不適格 */ }
+if (!claim.has_value()) { /* 全コントローラ使用中、不適格、または BUSY (バスの構築・close の途中) */ }
 auto init = slave_bus.init(cfg.setController(claim.value()));
 if (!init.has_value()) {
     // init に失敗した slave は港を掴んでいない — claim だけ返却する
@@ -175,7 +175,12 @@ if (slave_bus.close().has_value()) {
 占有した区画は master 側の `commitBuses(m5::hal::v2::bus::WaitForever{})` (バス再配置) を生き延び、 自動割当も明示指名
 (`requireController`/`preferController`) もこの区画を master へ渡さない。 逆に master が
 先に同じコントローラを保持している場合、 `claimController` は `OUT_OF_RESOURCE` を返す
-(明示指名で不適格なコントローラを指した場合は `INVALID_ARGUMENT`)。
+(明示指名で不適格なコントローラを指した場合は `INVALID_ARGUMENT`)。 使用中かどうかは claim の時点で生きている
+master から判定し、 `acquire(BusConfig)` で取得した (`commitBuses` を通っていない) master も数える。
+閉じた master の分は `commitBuses` を待たずに空く。 同じ種別のバスが構築中・close 中、または close に失敗して
+隔離されている間は、 使用中のコントローラを確定できないため `BUSY` を返す (構築・close の完了後に呼び直せば通る)。
+自分の番号を報告しない backend の master (`controllerId()` が -1。 Arduino の `Wire` / `SPI` など) は数えられない。
+その場合は `requireController(id)` で空いている番号を指定する。 SPI の `claimController` も同じ。
 
 `controller = -1` (既定値) は「backend の既定ポートを直接使う」を意味し、 **プールの台帳に
 一切載らない** (自己責任 — 同じポートを使う master バスとの衝突を検出できない)。 単体テストや

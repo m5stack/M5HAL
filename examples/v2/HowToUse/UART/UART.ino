@@ -38,7 +38,9 @@ void setup()
     }
 
     m5hal::uart::BusConfig bus_cfg;
+#if defined(ARDUINO) || defined(ESP_PLATFORM)
     bus_cfg.setPinTx(PIN_UART_TX).setPinRx(PIN_UART_RX);
+#endif  // A POSIX device path has no pins to configure.
 #if defined(ARDUINO)
 #if defined(ARDUINO_ARCH_ESP32)
     Serial1.begin(115200, SERIAL_8N1, PIN_UART_RX, PIN_UART_TX);
@@ -75,7 +77,11 @@ void loop()
     }
 
     static constexpr char kMsg[] = "hello from M5HAL\n";
-    (void)uart.write(reinterpret_cast<const uint8_t*>(kMsg), strlen(kMsg));
+    if (auto sent = uart.write(reinterpret_cast<const uint8_t*>(kMsg), strlen(kMsg)); !sent.has_value()) {
+        LHAL_LOGE("app", "uart.write failed: %s", m5hal::error::toString(sent.error()));
+    } else if (sent.value() != strlen(kMsg)) {
+        LHAL_LOGE("app", "uart.write: only %u B accepted", static_cast<unsigned>(sent.value()));
+    }
     m5hal::runtime::delayMs(50);
 
     uint8_t rx[64] = {};
@@ -110,6 +116,10 @@ extern "C" void app_main(void)
 int main(void)
 {
     setup();
+    if (!uart_ready) {
+        return 1;
+    }
+    loop();
     return 0;
 }
 #endif

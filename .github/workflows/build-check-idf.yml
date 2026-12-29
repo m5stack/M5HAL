@@ -24,6 +24,10 @@
 # official image directly as the job container (no manual esp-idf clone). The
 # tiny consumer project registers M5HAL + the sibling M5Utility checkout as
 # components and compiles the canonical test/v2/build_check API fixture.
+#
+# The idf-consumer job covers what that hermetic build cannot: it builds a plain
+# downstream application (test/idf_consumer_build) with the component manager
+# enabled, so a broken dependency entry in idf_component.yml fails here.
 name: build-check-idf
 
 on:
@@ -86,3 +90,27 @@ jobs:
           cd M5HAL/test/idf_component_build
           # matrix.preview is '--preview' for preview SoCs, empty otherwise.
           idf.py ${{ matrix.preview }} set-target ${{ matrix.target }} build
+
+  idf-consumer:
+    name: idf consumer ${{ matrix.target }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    container: espressif/idf:release-v5.5
+    strategy:
+      fail-fast: false
+      matrix:
+        # Two representative targets: the baseline, and a newer one that a
+        # dependency's own target list is more likely to miss.
+        target: [esp32, esp32c5]
+    steps:
+      - name: Checkout M5HAL
+        uses: actions/checkout@v6
+        with:
+          path: M5HAL
+
+      - name: Resolve dependencies and build for ${{ matrix.target }}
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          cd M5HAL/test/idf_consumer_build
+          idf.py set-target ${{ matrix.target }} build

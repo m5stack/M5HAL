@@ -62,5 +62,5 @@ M5HAL の各 API がどこまで変わりうるかを宣言する。 **段は sp
 ## 関連
 
 - 版数と世代の呼称 → [goals.md](goals.md) §呼称と版数
-- 2.x の互換性契約 → [goals.md](goals.md) §2.x の互換性契約
+- 2.x の互換性契約 → [goals.md](goals.md) §互換性契約
 - 検証レーン → [verification.md](verification.md)

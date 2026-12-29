@@ -7,7 +7,7 @@ M5HAL v2 のコード記述に関する規約をまとめる。 全体構造は 
 ## C++ 規格
 
 - **C++17 を基本** とする (`platformio.ini` で `-std=gnu++17` / `-std=c++17` 指定)
-- C++20 / C++23 機能は組み込み環境の polyfill 状況を確認した上で導入する。 `m5::stl::expected` 等は M5Utility 経由で提供されるものを利用する
+- C++20 / C++23 機能は組み込み環境の polyfill 状況を確認した上で導入する。 `expected` は v2 が自前の型 (`m5::hal::v2::expected`) を持ち、M5Utility に依存しない
 - RTTI / 例外には依存しない。 `dynamic_cast` / `typeid` / `try`-`catch` を要件とする設計は採用しない
 
 ## コードフォーマット
@@ -137,7 +137,7 @@ RAII 型:
 |---|---|
 | バッファサイズ・配列インデックス | `size_t` |
 | エラーコード | `error::error_t` (M5HAL 自前定義) |
-| **API 戻り値 (値 or エラー)** | **`result_t<T>`** (`m5::hal::v2` 直下、 定義 = `hal/v2/error.hpp`)。 `m5::stl::expected<T, error::error_t>` の **pure alias** (同一型) — 派生クラスにしない (monadic 連鎖の decay、 基底↔派生変換、 将来の `std::expected` 乗り換え、 M5UU との語彙分裂を避ける)。 v2 のシグネチャは `expected` を直接綴らずこの alias を使う |
+| **API 戻り値 (値 or エラー)** | **`result_t<T>`** (`m5::hal::v2` 直下、 定義 = `lhal/v2/hal/error.hpp`)。 `m5::hal::v2::expected<T, error::error_t>` の **pure alias** (同一型) — 派生クラスにしない (基底↔派生変換と、 将来の `std::expected` 乗り換えの支障を避ける)。 v2 のシグネチャは `expected` を直接綴らずこの alias を使う |
 | 構造体メンバ (固定幅・メモリ効率重視) | `int8_t` / `int16_t` / `int32_t` / `uint8_t` 等 |
 | 関数引数・ローカル変数 (演算速度重視) | `int_fast16_t` / `int_fast32_t` |
 | 真偽値 | `bool` |
@@ -324,7 +324,7 @@ API 種別ごとに canonical な書き出しを固定し、 同じ役割の型�
 
 - `// TODO(@user): ...` 形式とする
 - Doxygen の `@todo` は使わない (生成 API doc に出さない)
-- `src/m5_hal/hal/v0/` 配下の既存 TODO は freeze 例外とし、 取り込み元との差分を維持するため、 現行 v2 作業のタスク対象外として扱う
+- `src/m5_hal/hal/v0/` 配下の既存 TODO は 現状維持の例外とし、 取り込み元との差分を維持するため、 現行 v2 作業のタスク対象外として扱う
 
 ### Doxygen生成設定
 

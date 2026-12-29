@@ -1,16 +1,17 @@
 {
   "manifest": "M5HAL",
-  "upstream_head_sha": "5cc2da91cccc3d2b0e85d68accc0177476d550be",
-  "byte_identical_file_count": 274,
-  "frozen_abi_sha256": {
-    "src/lhal_if/v2/bus/i2c.h": "840a461dbe13da41c1ce1c8668fd9e0bdc0077fcb205c5a19a7829b2bcd166a8",
-    "src/lhal_if/v2/bus/i2c.hpp": "ff72b84493d3b87682adcbaa3f39c50d2e4068f38229bfb7337ce0dea209f690",
-    "src/lhal_if/v2/common.h": "303cce93dea4e00a55c090e23a0a538d110ec5b6739968d09c6f48406e49e129",
-    "src/lhal_if/v2/image/display.h": "9f32b04e90797ff67d4d6377c18dfd23ce4bf6f20fcd96291ae769994282bd9b",
-    "src/lhal_if/v2/image/display.hpp": "bf452a8834e442d56399ca53046717960744f6d09fb24512517907bb0d53c988",
-    "src/lhal_if/v2/image/pixel_format.h": "152671dabe7b84119e85bc0818d9ed7756c3727b749231af32bda4a97998836e",
+  "upstream_head_sha": "f72573acaf721ac64946c0747938a7b49ad92a8c",
+  "byte_identical_file_count": 281,
+  "fixed_abi_sha256": {
+    "src/lhal_if/v2/bus/i2c.h": "f2d3eaa0d4d533d69bbce8008ec869694e9ef3598c3602cd7a3e8f616b4b7e07",
+    "src/lhal_if/v2/bus/i2c.hpp": "684dd835992668156a61ad53558ae9fc43e35f38b716d4fae000552e18d43bd2",
+    "src/lhal_if/v2/common.h": "3dff5c587f16bb530cb096e8535d248a96f4a2c36b3a4578a0df9e0529ace7ec",
+    "src/lhal_if/v2/image/display.h": "878e62ab51aa9f2d586ffec5a6980549e36b3f9526f004ca540b8e1048aa2d19",
+    "src/lhal_if/v2/image/display.hpp": "d9ec1c60d33072dd3ed6011ba330762af3d3edfab0d7bf1e623d9ecc47d7d879",
+    "src/lhal_if/v2/image/display_source.h": "e34221cce03a90fc5fea555fa0f73b9a64144cb031841972e93899df12420665",
+    "src/lhal_if/v2/image/pixel_format.h": "89ef77419b1f30b5eba24a6b288e4cb08bc4d9d78877d34cad6e359a9972b7a8",
     "src/lhal_if/v2/image/pixel_format_ids.h": "bf35ce569d8d75237cc2ac364c085016f6135c34afc73cf4baa03da9b2ec4c3d",
-    "src/lhal_if/v2/image/view.h": "3474e80c72a2896f30d6c6eda4061ce94b3cd086a13ed29a06ab0e69de8dae83"
+    "src/lhal_if/v2/image/view.h": "dd9ece61b0bbec23dbf40715cb0bdeef62250ffc71ee7d84c0cdbb22a5d41c39"
   },
   "has_v0_preserved": true,
   "forbidden_pattern_hits": 0

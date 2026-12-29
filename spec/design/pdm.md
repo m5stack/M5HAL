@@ -56,7 +56,7 @@ ESP-IDF gen5 `driver/i2s_pdm.h`を用いる。backendを提供するのは、hea
 slot formatは16-bit mono PCM固定。対応しないSoCでraw modeへ暗黙縮退しない。
 
 `read()`は受理できた偶数byte数を返し、timeoutは正常なshort readとして扱う。`readableBytes()`はDMA callbackで
-取込済み未排出byteを追跡し、buffer capacityでclampする。overrunは古いsampleの欠落として継続する。
+取込済み未排出byteを追跡し、buffer capacityでclampする。remote のバスは相手へ問い合わせず常に 0 を返す。overrunは古いsampleの欠落として継続する。
 有限の DMA 待ちは tick 位相を補ったミリ秒で SDK に渡す。tick の範囲外や SDK の乗算の桁あふれは
 `UNSUPPORTED`。明示の `bus::WaitForever{}` は `portMAX_DELAY` を SDK に渡す。
 SDK はこの値にも `pdMS_TO_TICKS` を適用するため、32 bit 乗算では DMA キュー待ちが

@@ -215,6 +215,8 @@ ESP/Arduino では最初の `add()` が専用タスクを自動起動し、以�
   意味での leaf lock として扱う。モジュール内から ServiceRunner を呼ぶ操作 (watch サービスの
   遅延登録等) は自モジュールの mutex を放してから行う。外部実装 (`IGPIO::read` 等) の呼び出しも
   自モジュールの mutex 保持中に行ってはならない。
+  **`GPIOGroup` の poll pass は例外**で、登録表の mutex を持ったまま port の読み取りと sink の呼び出しを行う。
+  登録の変更を startup 時に限る規約 ([gpio.md](gpio.md) §thread safety / lifetime 規約) の下で成り立つ。
 - **R8 (タスク識別)**: `runtime::currentTaskId()` (opaque `void*`) を R1/R3/R6 の自己判定に
   用いる。実体・同値性契約は [runtime.md](runtime.md) §Task API 契約を参照。
 

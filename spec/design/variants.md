@@ -31,14 +31,19 @@ selection policyの全面分離は、複数の同格providerを動的な規則�
 
 ```
 1. platform variant      (M5HAL_V2_DETECTED_PLATFORM_VARIANT_PATH 経由で動的 include)
-2. freertos framework    (M5HAL_FRAMEWORK_HAS_FREERTOS のとき。 OS 基本プリミティブ: Mutex, Task, Event)
+2. freertos framework    (LHAL_FRAMEWORK_HAS_FREERTOS = <freertos/FreeRTOS.h> が存在するとき。 OS 基本プリミティブ: Mutex, Task, Event)
 3. arduino framework     (M5HAL_FRAMEWORK_HAS_ARDUINO のとき)
 4. espidf framework      (M5HAL_FRAMEWORK_HAS_ESPIDF のとき。 Arduino と併存可)
-5. posix framework       (M5HAL_FRAMEWORK_HAS_POSIX のとき = 素の POSIX host。 UART のみ申告)
+5. posix framework       (M5HAL_FRAMEWORK_HAS_POSIX のとき = 素の POSIX host。 UART と runtime を申告)
 6. remote framework      (M5HAL_CONFIG_REMOTE_VARIANT=1 のとき。 I2C/SPI/UART/I2S/PDM の proxy backend を申告。 opt-in: 既定 off)
 7. software framework    (ビットバン fallback、 常に scan)
 8. stub fallback         (常に末尾、 必ず scan)
 ```
+
+`M5HAL_FRAMEWORK_HAS_FREERTOS` は v0 互換のため `<FreeRTOS.h>` または `<freertos/FreeRTOS.h>` で `1` になるが、
+v2 の freertos framework 走査条件は `LHAL_FRAMEWORK_HAS_FREERTOS` (`<freertos/FreeRTOS.h>`) である。
+v2 で FreeRTOS variant が選択されたかの判定には `M5HAL_V2_SELECTED_VARIANT_RUNTIME_TASK` /
+`M5HAL_V2_SELECTED_VARIANT_RUNTIME_MUTEX` / `M5HAL_V2_SELECTED_VARIANT_RUNTIME_EVENT` を使う。
 
 freertos は arduino / espidf より前に scan することで RUNTIME_MUTEX / RUNTIME_TASK / RUNTIME_EVENT を勝ち取る。
 arduino / espidf は RUNTIME (time functions) を勝つ。 同一環境で freertos + arduino (or espidf) が
@@ -133,7 +138,7 @@ gpio kind は `Port_<variant>` / `GPIO_<variant>` と
 `getMCUGPIO_<variant>()` / `getGPIO_<variant>()` を同じ規約で公開する
 (勝者選択は型 alias + inline wrapper 関数を生成する)。
 
-例外: **runtime kind は bus kind ではない** ([runtime.md](runtime.md))。 runtime は 3 つの
+例外: **runtime kind は bus kind ではない** ([runtime.md](runtime.md))。 runtime は 4 つの
 独立 sub-kind に分割されている:
 
 | sub-kind | 公開面 | 注入方式 | 典型勝者 (embedded) |
@@ -214,7 +219,7 @@ kind ブロック側に残るのはマクロ名が kind 固有でディレクテ
 (`offer_kind.inl` が `::hal` を挟む。 [runtime.md](runtime.md))。
 
 **runtime kind の early scan**: runtime (time / mutex / task / event の 4 sub-kind) だけは
-`M5HAL_v2.hpp` 末尾の本 scan より前に `hal/v2/runtime/runtime.hpp` が選択を済ませる
+`M5HAL_v2.hpp` 末尾の本 scan より前に `lhal/v2/hal/runtime/runtime.hpp` が選択を済ませる
 (`bus::IBus` が `runtime::Mutex` を値で内蔵するため)。 early scan は
 `_macro/offer_runtime_only.inl` で runtime 以外の HAS フラグをマスクして同じ `offer_all.inl`
 に委譲するので、 ディスパッチブロックや申告の書き方は他 kind と変わらない。 early scan の
@@ -363,7 +368,7 @@ UART `SerialConfig`だけを専用分岐で使う。
 - UNO R4 の Arduino core は専用モードで high-side の PMOS を選ぶため、`OutputOpenDrain` は方向切り替えで
   Low 駆動と解放を行う。同 core の内部 pull-down は `UNSUPPORTED`。Spresense は `pinMode(OUTPUT)` で出力を
   いったん無効にするため、その後の `digitalWrite(LOW)` で Low を駆動する。
-- remote bus server (`hal/v2/remote/server_bus_pool.*`) は引き続き arduino-esp32 専用
+- remote bus server (`lhal/v2/hal/remote/server_bus_pool.*`) は引き続き arduino-esp32 専用
   (SPIClass のコア別レイアウト差、 ESP-IDF 専用 API に依存するため)。 非 ESP32 Arduino コアでは
   無効化 (`M5_HAL_REMOTE_SERVER_BUS_POOL_HAS_ARDUINO_BUS_CONFIG_` が ESP_PLATFORM 必須)
 - ESP8266 固有の縮退 (コアのペリフェラル実能力に追従):

@@ -6,11 +6,9 @@ on:
   workflow_dispatch:
     inputs:
       runs:
-        # Same budget as push / PR. The weekly schedule keeps 100000; a manual
-        # 100000-run pass exceeds the 6 h job limit and is cancelled with no
-        # result. Pass a larger value explicitly for a deeper manual run.
+        # Same budget as the weekly schedule; push / PR use 2000.
         description: libFuzzer iterations per target
-        default: "2000"
+        default: "100000"
         required: false
   schedule:
     - cron: "23 3 * * 1"
@@ -23,16 +21,11 @@ concurrency:
 jobs:
   native-fuzz:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           path: M5HAL
-      # M5HAL tracks the main branch of M5Utility (see idf_component.yml)
-      - uses: actions/checkout@v6
-        with:
-          repository: m5stack/M5Utility
-          ref: main
-          path: M5Utility
       - name: Run bounded ASan and UBSan fuzzers
         working-directory: M5HAL
         env:

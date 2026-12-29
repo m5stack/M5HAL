@@ -114,7 +114,7 @@ pool の先頭は 64 byte 境界に揃える（全環境共通）。ESP-IDF で�
 - 新旧 run が同じ位置なら pointer は変えず、違う位置なら `preserve_size` を上限に data を移動する
 - pool 内に十分な run がない、または pool サイズを超える場合は、Allocator 側で新規確保・copy・旧 buffer 解放へ fallback する
 
-`FixedBlockPool::reallocate()` は metadata update と pool 内 copy を pool lock 内で完了させる。これは copy 中に旧 run が別 task へ再利用されることを避けるためである。pool block 数は最大 32 であり、temp buffer の pool 内移動は短い処理に留まる前提とする。
+`FixedBlockPool::reallocate()` は新旧の run の和集合を lock 内で予約し、copy は lock の外で行う。予約中は旧 run が別 task へ再利用されない (§lock / ISR)。
 
 fallback pointer の再確保は構築時の `FallbackOps` に `realloc_fn_t` があればそれを優先する。fallback `realloc_fn_t` も `preserve_size` を copy 上限として扱う。省略時は fallback `malloc` / copy / fallback `free` で動作する。pool pointer から fallback へ移る場合は fallback `realloc_fn_t` に pool pointer を渡さず、新規 fallback allocation に copy してから pool を解放する。
 

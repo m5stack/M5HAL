@@ -53,7 +53,8 @@ I2S の最も重要な契約 — Audio 層実装者が最初に必要とする�
 - **underrun はエラーにしない**: DMA が枯れたら無音を出力し、次の write から再開する。
   エラー扱いにしない理由は、連続再生では「途切れたら静かに継続」が常に正しい縮退であり、
   呼び出し側に回復処理を強いる価値がないため。
-- `writableBytes()` は「いま write してもブロックしない量」。送信側のフロー制御の源泉。
+- `writableBytes()` は「いま write してもブロックしない量」。送信側のフロー制御の源泉。remote のバスは
+  相手へ問い合わせず、`writableBytes()` / `readableBytes()` とも常に 0 を返す (転送は通常どおり行える)。
   リモートバス搬送のワイヤ上 flow control (credit 通知) は backend の write/read とは別に、
   [remote.md](remote.md) §Transport 層 — frame mux 多重化 が受信側バッファ空きを追跡して行う。
 - **戻り値の切れ目契約**:

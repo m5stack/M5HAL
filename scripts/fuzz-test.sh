@@ -4,7 +4,6 @@
 set -euo pipefail
 
 repo_dir="$(cd "$(dirname "$0")/.." && pwd)"
-utility_dir="$(cd "$repo_dir/../M5Utility" && pwd)"
 build_dir="$repo_dir/.generated/fuzz"
 runs="${FUZZ_RUNS:-2000}"
 max_len="${FUZZ_MAX_LEN:-4096}"
@@ -120,8 +119,15 @@ run_target() {
         local crash
         crash="$(find "$artifacts" -type f ! -name '*.minimized' -print | sort | tail -1)"
         if [[ -n "$crash" ]]; then
-            "$binary" -minimize_crash=1 -runs=100000 -exact_artifact_path="$crash.minimized" "$crash" || true
-            echo "fuzz-test: retained minimized reproducer at $crash.minimized" >&2
+            # Keep the per-input limits here too: without them a timeout
+            # reproducer is replayed at full length until the job is killed.
+            "$binary" -minimize_crash=1 -runs=100000 -max_total_time=60 -timeout=5 -rss_limit_mb=2048 \
+                -exact_artifact_path="$crash.minimized" "$crash" || true
+            if [[ -f "$crash.minimized" ]]; then
+                echo "fuzz-test: retained minimized reproducer at $crash.minimized" >&2
+            else
+                echo "fuzz-test: not minimized; retained reproducer at $crash" >&2
+            fi
         fi
         return 1
     fi

@@ -114,6 +114,6 @@ v2 の I2C や software SPI の運用ログは `M5_LIB_LOGx` から `M5HAL_LOGx`
 
 ## プラットフォームの既定出力
 
-console は Bus の provider 選択から独立する。共通の `hal/v2/console.inl` が framework に応じた
+console は Bus の provider 選択から独立する。共通の `impl/lhal/v2/hal/console.inl` が framework に応じた
 `beginDefault` / `writeDefault` を選ぶ。Arduino の端末別の処理は framework 配下の
 `hal/console.inl` に置く。新しい既定先を追加する場合もこの選択箇所で登録する。

@@ -58,7 +58,7 @@ kindごとのwire効果は同じhook名の実装差として表す。
 | SPI master | `beginOperation`でCSをassertし、`endOperation`でdeassertする。複数transferで一つのCS frameを構成できる |
 | I2C master | busを占有する。一つのAccess内に複数の独立したSTART〜STOP transferを置ける。target address、`stall_limit`、frequencyは物理transferの入力として各transfer直前に検証・cached適用する |
 | UART / I2S / PDM | 方向別channelを占有し、必要な設定・flush/drainを開始終了hookで行う |
-| I2C / SPI slave | `beginAccess`で外部masterからの受付を開始し、`endAccess`で受付停止・進行中frameの有界cleanupを行う |
+| I2C / SPI slave | `startListening`で外部masterからの受付を開始し、`stopListening`で受付停止・進行中frameの有界cleanupを行う |
 
 **共有の単位 (契約)**: `Bus` はスレッド間で共有してよいが、**`Accessor` は共有してはならない**
 (スレッドごとにAccessorを作って同じBusへbindする)。また、開いた Access を保持したまま `Accessor`
@@ -96,7 +96,7 @@ I2C SDKやremoteの応答喪失の待ちは各kindの仕様を参照。
 要求送出後に応答を失うと実行結果は不明になる。I/O後のセンサー変換、EEPROM書き込み周期、
 コマンド再試行の待ちはデバイスドライバの責務であり、その間は共有バスを手放す。
 
-slave の確保待ちは `beginAccess(bus::Wait)` で指定する。受付終了の既定値は `endAccess(bus::Wait)` で上書きできる。
+slave の `startListening()` は確保を待たない。受付終了の猶予は `stopListening(bus::Wait)` の引数で毎回指定する。
 `commitBuses` と `swapPending` の明示の待ちは割当・入替用で、通信の待ちとは独立する。
 
 ## 通信結果とAccessの終了結果
@@ -230,9 +230,9 @@ slot・種別・役割・世代を含む 8 バイトの値型で、コピーや�
 同じ domain の互換設定で同じ配線を取得すると、同じハンドルとロックを共有する。
 
 ```cpp
-auto bus = hal.I2C.acquire(m5hal::i2c::BusConfig{}.setPinScl(22).setPinSda(21));
+auto bus = hal.I2C.acquire(m5::hal::v2::i2c::BusConfig{}.setPinScl(22).setPinSda(21));
 if (!bus.has_value()) { /* Report bus.error(). */ return; }
-m5hal::i2c::MasterAccessor dev{bus.value(), acc_cfg};
+m5::hal::v2::i2c::MasterAccessor dev{bus.value(), acc_cfg};
 // Use dev and finish the Access before closing.
 auto closed = hal.I2C.close(bus.value());
 if (!closed.has_value()) { /* Report closed.error(). */ return; }
@@ -376,7 +376,8 @@ void setup()
   `INVALID_ARGUMENT`)。sugar はすべて窓の入口を通るため実質全経路が
   カバーされ、`transfer` などのホットパスにはチェックを置かない
 - `isBound()` で束縛状態を確認できる。unbound のまま `getBus()` を呼ぶのは
-  契約違反 (ゲートなしの null 参照)
+  契約違反 (ゲートなしの null 参照)。`BusHandle` で束縛した Accessor では、`isBound()` が真でも
+  `getBus()` / `getBusConfig()` を呼べるのは Access 中 (`inAccess()` が真の間) だけである
 
 ## なぜ 2 層構造か
 

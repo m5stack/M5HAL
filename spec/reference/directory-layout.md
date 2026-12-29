@@ -14,7 +14,7 @@ v0 は `src/m5_hal/hal/v0/`、v2 は `src/lhal/v2/` に置く。
 - `src/lhal/v2/hal/` ⇔ `lhal::v2::*` (利用者には `m5::hal::v2::*` として見える)
 - `src/lhal/v2/variants/` ⇔ `lhal::v2::variants::*`
 
-`hal/v0/` は freeze 例外とし、 v2 側の配置規約は適用しない。
+`hal/v0/` は現状維持の例外とし、 v2 側の配置規約は適用しない。
 `hal/v0/` 内に残る TODO コメントは、 取り込み元との差分を小さく保つため現行 v2 作業のタスク対象外として扱い、 コメント形式の整備目的だけでは書き換えない。
 
 ### 適用範囲
@@ -37,7 +37,7 @@ src/
   M5HAL_v2.hpp
   M5HAL_v2_remote.hpp
   m5_hal_config.hpp
-  lhal_if/v2/                       凍結 C-ABI (common.h, bus/i2c.{h,hpp}, image/{pixel_format_ids,pixel_format,view,display}.{h,hpp})
+  lhal_if/v2/                       確定 C-ABI (common.h, bus/i2c.{h,hpp}, image/{pixel_format_ids,pixel_format,view,display}.{h,hpp})
   lhal/
     lhal_config.hpp                 世代共通設定・LHAL_V2_INLINE
     v2/
@@ -72,7 +72,7 @@ src/
             hal.hpp                 kind別実装hub
             hal/<kind>/<kind>.hpp
   m5_hal/
-    hal/v0/                         既存 v0 実装 (freeze 例外)
+    hal/v0/                         既存 v0 実装 (現状維持の例外)
     v2/
       core.cpp                      v2 コア実装 TU + provider anchor
       peripherals.cpp               v2 ペリフェラル実装 TU

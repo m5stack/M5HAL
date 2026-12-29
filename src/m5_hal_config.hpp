@@ -38,6 +38,11 @@
 #ifndef M5_HAL_CONFIG_HPP
 #define M5_HAL_CONFIG_HPP
 
+#if defined(LHAL_DETAIL_V2_ENTRY_COMMON_INCLUDED_)
+#error \
+    "Include <M5HAL_v2.hpp> (or m5_hal_config.hpp) before any other lhal v2 entry header so M5HAL_CONFIG_* macros are forwarded before defaults lock in"
+#endif
+
 #ifndef M5HAL_V0_INLINE
 #define M5HAL_V0_INLINE 1
 #endif
@@ -106,6 +111,9 @@
 #if defined(M5HAL_CONFIG_DIAG) && !defined(LHAL_CONFIG_DIAG)
 #define LHAL_CONFIG_DIAG M5HAL_CONFIG_DIAG
 #endif
+#if defined(M5HAL_CONFIG_DISPLAY_ESP_LCD) && !defined(LHAL_CONFIG_DISPLAY_ESP_LCD)
+#define LHAL_CONFIG_DISPLAY_ESP_LCD M5HAL_CONFIG_DISPLAY_ESP_LCD
+#endif
 #if defined(M5HAL_CONFIG_ERROR_STRINGS) && !defined(LHAL_CONFIG_ERROR_STRINGS)
 #define LHAL_CONFIG_ERROR_STRINGS M5HAL_CONFIG_ERROR_STRINGS
 #endif
@@ -120,6 +128,9 @@
 #endif
 #if defined(M5HAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ) && !defined(LHAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ)
 #define LHAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ M5HAL_CONFIG_I2C_MASTER_MAX_CLOCK_HZ
+#endif
+#if defined(M5HAL_CONFIG_I2C_SOFTWARE_STALL_LIMIT_DEFAULT_US)
+#error "Use M5HAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US instead of M5HAL_CONFIG_I2C_SOFTWARE_STALL_LIMIT_DEFAULT_US"
 #endif
 #if defined(M5HAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US) && !defined(LHAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US)
 #define LHAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US M5HAL_CONFIG_I2C_STALL_LIMIT_DEFAULT_US
@@ -141,6 +152,12 @@
 #endif
 #if defined(M5HAL_CONFIG_REMOTE_TCP_MAX_CONNECTIONS) && !defined(LHAL_CONFIG_REMOTE_TCP_MAX_CONNECTIONS)
 #define LHAL_CONFIG_REMOTE_TCP_MAX_CONNECTIONS M5HAL_CONFIG_REMOTE_TCP_MAX_CONNECTIONS
+#endif
+#if defined(M5HAL_CONFIG_MUX_MAX_STREAMS) && !defined(LHAL_CONFIG_MUX_MAX_STREAMS)
+#define LHAL_CONFIG_MUX_MAX_STREAMS M5HAL_CONFIG_MUX_MAX_STREAMS
+#endif
+#if defined(M5HAL_CONFIG_MUX_STREAM_MAX_BLOCKS) && !defined(LHAL_CONFIG_MUX_STREAM_MAX_BLOCKS)
+#define LHAL_CONFIG_MUX_STREAM_MAX_BLOCKS M5HAL_CONFIG_MUX_STREAM_MAX_BLOCKS
 #endif
 #if defined(M5HAL_CONFIG_REMOTE_VARIANT) && !defined(LHAL_CONFIG_REMOTE_VARIANT)
 #define LHAL_CONFIG_REMOTE_VARIANT M5HAL_CONFIG_REMOTE_VARIANT
@@ -181,6 +198,11 @@
 // M5HAL_FRAMEWORK_HAS_ARDUINO / _FREERTOS / _SDL are shared with v0 and keep the
 // exact v0 token sequence (spec/design/v0_v2_coexistence.md §制約), so including
 // both generations is a benign redefinition.
+// Note: because M5HAL_FRAMEWORK_HAS_FREERTOS matches either <FreeRTOS.h> or
+// <freertos/FreeRTOS.h> for v0 compatibility, it can be 1 even when the v2
+// freertos variant (gated on <freertos/FreeRTOS.h> via LHAL_FRAMEWORK_HAS_FREERTOS)
+// is inactive. Use M5HAL_V2_SELECTED_VARIANT_RUNTIME_TASK / _MUTEX / _EVENT to
+// check whether the v2 FreeRTOS variant was selected.
 // ---------------------------------------------------------------------------
 #ifndef M5HAL_FRAMEWORK_HAS_ARDUINO
 #if defined(ARDUINO)
