@@ -544,6 +544,27 @@ static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME_EVENT == LHAL_V2_VARIANT_ID_FRAME
 static_assert(
     std::is_same<::m5::hal::v2::runtime::Event, ::m5::variants::v2::frameworks::freertos::hal::runtime::Event>::value,
     "the unsuffixed name and the freertos variant type must be the same entity");
+#elif defined(ARDUINO) && LHAL_FRAMEWORK_HAS_PICOSDK
+// arduino-pico (RP2040 / RP2350): two cores share the buses, so the locks come
+// from the Pico SDK, or from FreeRTOS when the sketch enables it. Never the
+// single-task stub. There is no Task: core 1 belongs to the application.
+static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME == LHAL_V2_VARIANT_ID_FRAMEWORK_ARDUINO,
+              "scan order: arduino wins the runtime time injection when present");
+#if LHAL_FRAMEWORK_HAS_FREERTOS
+static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME_MUTEX == LHAL_V2_VARIANT_ID_FRAMEWORK_FREERTOS,
+              "scan order: freertos wins runtime::Mutex on arduino-pico with FreeRTOS");
+static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME_EVENT == LHAL_V2_VARIANT_ID_FRAMEWORK_FREERTOS,
+              "scan order: freertos wins runtime::Event on arduino-pico with FreeRTOS");
+#else
+static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME_MUTEX == LHAL_V2_VARIANT_ID_FRAMEWORK_PICOSDK,
+              "scan order: picosdk wins runtime::Mutex on arduino-pico");
+static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME_EVENT == LHAL_V2_VARIANT_ID_FRAMEWORK_PICOSDK,
+              "scan order: picosdk wins runtime::Event on arduino-pico");
+#endif
+static_assert(LHAL_V2_SELECTED_VARIANT_RUNTIME_TASK == LHAL_V2_VARIANT_ID_FRAMEWORK_STUB,
+              "arduino-pico has no runtime::Task backend");
+static_assert(M5HAL_DETAIL_V0_IMPLEMENTATION_SUPPORTED_ == 0,
+              "the installed library must compile v0 as an empty TU on non-ESP Arduino cores");
 #elif defined(ARDUINO)
 // Allowlisted non-ESP32 Arduino core (see _checker.hpp): no detected FreeRTOS
 // or <thread> — arduino still wins the time

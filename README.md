@@ -29,6 +29,11 @@ incompatibly. See the [stability policy](spec/stability.md).
   exceeds the default `app_main` stack (3584 B). Increase
   `CONFIG_ESP_MAIN_TASK_STACK_SIZE` (e.g. `>= 6144`) or run I2C operations in
   a dedicated task with at least 6 KB stack.
+- **Raspberry Pi Pico SDK (RP2040 / RP2350):** v2 builds in a plain Pico SDK
+  project, and provides GPIO, SPI, software I2C, and locks that work across
+  both cores. After `pico_sdk_init()`, call `add_subdirectory()` on this
+  repository and link `m5_hal`. v0 and M5Utility are not part of this build.
+  It is checked by builds and host tests only, not on hardware.
 - v2 requires C++17. Code that only uses v0 (`<M5HAL.hpp>`) also works with
   C++11. Where the library itself is built as C++11 (Arduino IDE with core
   2.x), the v2 sources compile to nothing.

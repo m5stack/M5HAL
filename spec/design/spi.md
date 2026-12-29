@@ -514,6 +514,15 @@ software master を使う必要がある場合は mode 1/3 に限る。
 data phase全体の要求長と実効SCLKから線上時間を見積もる。50 µs未満の場合は、
 `Source`や`Sink`が細かく分けて貸す場合も全chunkを同期pollingで転送する。
 
+## Pico SDK SPI variant の実装方針
+
+`variants::frameworks::picosdk` の master は Pico SDK 単体 (RP2040 / RP2350) だけに出す。arduino-pico は Arduino の SPI を使う。
+
+- 送信だけの転送は、Source が貸した領域を Bus ごとに 1 本の DMA で直接送る。割り込みも core 1 も使わず、
+  次の chunk は `transferBusy` などの進みの呼び出しの中で始める。受信・全二重・短い送信は FIFO を同期で回す。
+- ピンは 1 つの SPI コントローラの組に限る。`D2` / `D3`・LSB first・`HalfDuplexSharedMosi` は `UNSUPPORTED`。
+- 分周は Access の開始時に `clk_peri` から決める。システムクロックや `clk_peri` は Access の外で変える。
+
 ## software SPI variant の実装方針
 
 `variants::frameworks::software` の SPI master は、 GPIO `Pin` を push-pull

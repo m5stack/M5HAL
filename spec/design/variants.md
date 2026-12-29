@@ -34,10 +34,11 @@ selection policyの全面分離は、複数の同格providerを動的な規則�
 2. freertos framework    (LHAL_FRAMEWORK_HAS_FREERTOS = <freertos/FreeRTOS.h> が存在するとき。 OS 基本プリミティブ: Mutex, Task, Event)
 3. arduino framework     (M5HAL_FRAMEWORK_HAS_ARDUINO のとき)
 4. espidf framework      (M5HAL_FRAMEWORK_HAS_ESPIDF のとき。 Arduino と併存可)
-5. posix framework       (M5HAL_FRAMEWORK_HAS_POSIX のとき = 素の POSIX host。 UART と runtime を申告)
-6. remote framework      (M5HAL_CONFIG_REMOTE_VARIANT=1 のとき。 I2C/SPI/UART/I2S/PDM の proxy backend を申告。 opt-in: 既定 off)
-7. software framework    (ビットバン fallback、 常に scan)
-8. stub fallback         (常に末尾、 必ず scan)
+5. picosdk framework     (M5HAL_FRAMEWORK_HAS_PICOSDK のとき = RP2040 / RP2350 の Pico SDK。 arduino-pico を含む)
+6. posix framework       (M5HAL_FRAMEWORK_HAS_POSIX のとき = 素の POSIX host。 UART と runtime を申告)
+7. remote framework      (M5HAL_CONFIG_REMOTE_VARIANT=1 のとき。 I2C/SPI/UART/I2S/PDM の proxy backend を申告。 opt-in: 既定 off)
+8. software framework    (ビットバン fallback、 常に scan)
+9. stub fallback         (常に末尾、 必ず scan)
 ```
 
 デュアルコアの ESP32 と ESP32-S3 では platform variant が SPI も申告するので、Arduino・ESP-IDF のどちらでも
@@ -226,7 +227,7 @@ kind ブロック側に残るのはマクロ名が kind 固有でディレクテ
 (`bus::IBus` が `runtime::Mutex` を値で内蔵するため)。 early scan は
 `_macro/offer_runtime_only.inl` で runtime 以外の HAS フラグをマスクして同じ `offer_all.inl`
 に委譲するので、 ディスパッチブロックや申告の書き方は他 kind と変わらない。 early scan の
-走査順は本 scan と同じ: freertos → arduino → espidf → posix → stub (freertos が先に
+走査順は本 scan と同じ: freertos → arduino → espidf → picosdk → posix → stub (freertos が先に
 RUNTIME_MUTEX / RUNTIME_TASK / RUNTIME_EVENT を勝ち取る)。
 詳細は [runtime.md](runtime.md) §early scan。
 
@@ -357,7 +358,8 @@ UART `SerialConfig`だけを専用分岐で使う。
 - v0はarduino-esp32専用であり、非ESP32 Arduinoではv2だけを利用できる。`M5HAL_v0.cpp`は
   配布treeの全TU compileを許すempty TUとなるが、v0 headerのincludeは`#error`で拒否する
 - 非ESP32コアの保証範囲はbuild-checkであり、I2C / SPI / UARTの実機動作を保証しない
-- 非`ESP_PLATFORM`コアのMutex / Task / Eventは単一task・非ISR前提のstubとなる。nRF52840でも
+- RP2040 / RP2350 を除く非`ESP_PLATFORM`コアのMutex / Task / Eventは単一task・非ISR前提のstubとなる。
+  RP2040 / RP2350 で stub になるのは Task だけである。nRF52840でも
   FreeRTOS variantは選ばれないため、M5HALの呼び出しを単一taskに限定する
 - GPIO `read()` は Arduino core の `digitalRead()` をそのまま使う。Arduino-ESP32ではM5HALの
   `Output` / `OutputOpenDrain` 設定後も入力経路を有効にし、出力中のpad levelとremote watcherを
@@ -388,7 +390,8 @@ UART `SerialConfig`だけを専用分岐で使う。
   適用する。SPIは指定pinを適用できない場合に`UNSUPPORTED`を返す
 - native resourceは`acquire(config, native::borrowed(resource))`を提供する。Arduino core間で生成・
   破棄契約を統一できないためmanaged取得は`UNSUPPORTED`とする
-- RP2040 / RP2350のcore1からM5HALを使う構成は未検証であり、allocator / serviceの保護を保証しない
+- RP2040 / RP2350 では `Mutex`・`Event`・memory pool を 2 コアで共有できる実装にしている。ただし core1 から M5HAL を使う構成は実機で未検証である
+- RP2040 / RP2350 では BSD socket を使う remote TCP を無効にする (未検証のため)
 - `BusKind::Adc` と `BusKind::Dac` の名前は STM32 / SAMD51 の CMSIS `ADC` / `DAC` レジスタマクロと共存する。
   周辺機能名の `Pwm` と `Gpio` にも同じ UpperCamelCase 規約を用いる。
 
@@ -406,6 +409,7 @@ framework variant、HAL kind、chip capabilityの追加手順とチェックリ�
 | frameworks | `bsd/` | BSD socket TCP transport (posix / espidf 共通)。 offer 機構非参加 (transport は bus kind ではない)。 `M5HAL_FRAMEWORK_HAS_BSD_SOCKET` で検出 |
 | frameworks | `arduino/` | allowlist対象Arduino coreのHAL具象 + runtime time (Arduino core millis/micros/delay) |
 | frameworks | `espidf/` | ESP-IDF framework の HAL 具象 + runtime time (esp_timer + vTaskDelay) |
+| frameworks | `picosdk/` | Raspberry Pi Pico SDK (RP2040 / RP2350)。Pico SDK 単体では runtime time・Mutex・Event・GPIO・SPI master (DMA 送信)、arduino-pico では 2 コア対応の Mutex・Event だけ (FreeRTOS を有効にした sketch では `freertos/` の Mutex・Event)。Task は出さない (core 1 は利用者のもの) |
 | frameworks | `posix/` | POSIX host の UART 具象 (termios serial。 opt-out = 既定有効、 `M5HAL_CONFIG_POSIX_UART=0` で UART kind のみ抑止) + runtime (CLOCK_MONOTONIC + std::timed_mutex) |
 | frameworks | `remote/` | I2C/SPI/UART/I2S/PDM の remote proxy 型。 `remote::connect` 経由の remote acquire には opt-in 入口 `<M5HAL_v2_remote.hpp>` をインクルードする (実装は専用 TU `M5HAL_v2_remote.cpp` でコンパイルされる)。 `M5HAL_CONFIG_REMOTE_VARIANT=1` は winner scan への参加 (remote variant の型 alias compile fence / host-side remote build) を opt-in する |
 | frameworks | `software/` | software bit-bang による I2C / SPI の framework 中立具象 |

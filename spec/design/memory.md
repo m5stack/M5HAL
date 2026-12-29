@@ -164,7 +164,7 @@ custom fallback 実装のスレッドセーフ性は提供側に委ねる。ESP-
 
 ## lock / ISR
 
-同一 domain の複数 task が共有する `bitmap_` と `block_counts_` は `FixedBlockPool` が保護する。ESP の FreeRTOS では `portMUX_TYPE` の critical section を用い、同一コアの高優先度 task が lock 保持者を横取りして空転することを防ぐ。RP2040 では現在のコアの割込制御で lock を取得・解放するため、pool は同一コア内で共有する。その他の対象では `std::atomic_flag` を使う。
+同一 domain の複数 task が共有する `bitmap_` と `block_counts_` は `FixedBlockPool` が保護する。ESP の FreeRTOS では `portMUX_TYPE` の critical section を用い、同一コアの高優先度 task が lock 保持者を横取りして空転することを防ぐ。RP2040 / RP2350 では Pico SDK の hardware spin lock を割り込み禁止で取るので、pool を 2 コアで共有できる。その他の対象では `std::atomic_flag` を使う。
 
 lock 区間は最大 32 block の探索と metadata 操作に限る。再確保で領域を移すときは移動元と移動先の和集合を予約し、lock を解いてコピーする。完了後に lock を取り直し、旧領域だけに属する block を解放して新しい先頭を公開する。storage の範囲判定は lock 不要で、有効な allocation 先頭の判定は lock 内で行う。
 

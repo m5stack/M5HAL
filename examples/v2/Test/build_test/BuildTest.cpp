@@ -31,6 +31,26 @@ static_assert(M5HAL_V2_DETECTED_PLATFORM_VARIANT_ID == M5HAL_V2_VARIANT_ID_NONE,
               "SPRESENSE has no chip-specific platform variant");
 #endif
 
+// Raspberry Pi RP2040 / RP2350: arduino-pico keeps the Arduino buses, the plain
+// Pico SDK has its own. The locks must never be the single-task fake.
+#if defined(M5HAL_BUILD_TEST_EXPECT_PICOSDK) && !(M5HAL_FRAMEWORK_HAS_PICOSDK && !M5HAL_FRAMEWORK_HAS_ARDUINO)
+#error "the plain Pico SDK must be detected in this build"
+#endif
+#if M5HAL_FRAMEWORK_HAS_PICOSDK
+static_assert(M5HAL_V2_SELECTED_VARIANT_RUNTIME_MUTEX != M5HAL_V2_VARIANT_ID_FRAMEWORK_STUB,
+              "RP2040 / RP2350 must use a real Mutex");
+static_assert(M5HAL_V2_SELECTED_VARIANT_RUNTIME_EVENT != M5HAL_V2_VARIANT_ID_FRAMEWORK_STUB,
+              "RP2040 / RP2350 must use a real Event");
+#if !M5HAL_FRAMEWORK_HAS_ARDUINO
+static_assert(M5HAL_V2_SELECTED_VARIANT_RUNTIME == M5HAL_V2_VARIANT_ID_FRAMEWORK_PICOSDK, "plain Pico SDK clock");
+static_assert(M5HAL_V2_SELECTED_VARIANT_GPIO == M5HAL_V2_VARIANT_ID_FRAMEWORK_PICOSDK, "plain Pico SDK GPIO");
+static_assert(M5HAL_V2_SELECTED_VARIANT_SPI == M5HAL_V2_VARIANT_ID_FRAMEWORK_PICOSDK, "plain Pico SDK SPI");
+static_assert(M5HAL_V2_SELECTED_VARIANT_I2C == M5HAL_V2_VARIANT_ID_FRAMEWORK_SOFTWARE, "plain Pico SDK I2C");
+#include <lhal/v2/boards/pimoroni/picosystem.hpp>
+#include <lhal/v2/boards/waveshare/rp2350_touch_lcd_2.hpp>
+#endif
+#endif
+
 namespace m5hal = m5::hal::v2;
 
 // SPI panel: `gpio` / `allocator` left unset come from the bus's resource domain.

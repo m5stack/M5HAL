@@ -163,6 +163,7 @@ latching binary event。 「タスクを起こす通知」 の最小プリミテ
   | variant | 実体 |
   |---|---|
   | freertos | `xTaskGetCurrentTaskHandle()` |
+  | picosdk | Pico SDK の排他の持ち主 ID (既定ではコアごと) に対応する値 |
   | posix | `thread_local` 変数のアドレス |
   | stub | 固定定数 (全呼び出し元が同一値を共有) |
 
@@ -239,7 +240,7 @@ yield スピンの予算を反復回数で見積もってはならない理由�
 解決する:
 
 1. framework `_checker.hpp` で検出済みの variant を本 scan と同じ順 (**freertos → arduino →
-   espidf → posix → stub**) に走査する。 freertos が最初に scan されるため RUNTIME_MUTEX /
+   espidf → picosdk → posix → stub**) に走査する。 freertos が最初に scan されるため RUNTIME_MUTEX /
    RUNTIME_TASK / RUNTIME_EVENT を先に勝ち取り、 arduino / espidf が RUNTIME (time) を勝つ
 2. 各 pass は variant の runtime 実装ヘッダ + `_offer.hpp` を include し、
    `_macro/offer_runtime_only.inl` で **runtime 以外の HAS フラグをマスク** して共通エミッタ

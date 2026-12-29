@@ -135,6 +135,33 @@ if(COMMAND idf_component_register)
         REQUIRES M5Utility esp_timer ${lhal_gpio_req} ${lhal_i2c_req} ${lhal_spi_req} ${lhal_uart_req} ${lhal_i2s_req} ${lhal_arduino_req} ${lhal_tinyusb_req} ${lhal_usb_jtag_req} ${lhal_ledc_req} ${lhal_display_req}
     )
     target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
+elseif(TARGET pico_stdlib)
+    # Plain Raspberry Pi Pico SDK. v2 only: v0 needs M5Utility.
+    if(DEFINED PICO_PLATFORM AND PICO_PLATFORM STREQUAL "host")
+        message(FATAL_ERROR "M5HAL does not support Pico SDK host platform (PICO_PLATFORM=host)")
+    endif()
+    add_library(m5_hal STATIC
+        "src/m5_hal/v2/core.cpp"
+        "src/m5_hal/v2/peripherals.cpp"
+        "src/m5_hal/v2/bytecode.cpp"
+        "src/m5_hal/v2/remote.cpp"
+    )
+    target_include_directories(m5_hal
+        PUBLIC "${CMAKE_CURRENT_LIST_DIR}/src"
+        PRIVATE "${CMAKE_CURRENT_LIST_DIR}/impl"
+    )
+    target_compile_features(m5_hal PUBLIC cxx_std_17)
+    target_link_libraries(m5_hal PUBLIC
+        pico_stdlib
+        pico_sync
+        hardware_clocks
+        hardware_dma
+        hardware_gpio
+        hardware_spi
+        hardware_sync
+    )
+elseif((DEFINED PICO_SDK_PATH OR DEFINED ENV{PICO_SDK_PATH}) AND NOT DEFINED ENV{IDF_PATH})
+    message(FATAL_ERROR "M5HAL: call pico_sdk_init() before add_subdirectory(M5HAL)")
 else()
     # PlatformIO espidf standalone build path.
     include($ENV{IDF_PATH}/tools/cmake/project.cmake)

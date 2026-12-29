@@ -28,6 +28,11 @@ M5HAL は M5 製品向けの HAL (ハードウェア抽象化レイヤ) です�
   時のエラー経路 (IDF ログ出力を含む) で約 4.4 KB のスタックを消費し、既定の
   `app_main` スタック (3584 B) を超えます。`CONFIG_ESP_MAIN_TASK_STACK_SIZE` を
   6144 以上に増やすか、6 KB 以上の専用タスクから I2C を呼び出してください。
+- **Raspberry Pi Pico SDK (RP2040 / RP2350):** v2 は Pico SDK 単体のプロジェクトで
+  build でき、GPIO・SPI・software I2C と、2 コアで使える排他を提供します。
+  `pico_sdk_init()` の後にこの repository を `add_subdirectory()` し、`m5_hal` を
+  link してください。この build に v0 と M5Utility は含まれません。確認は build と
+  PC 上の試験だけで、実機では未確認です。
 - v2 には C++17 が必要です。v0 (`<M5HAL.hpp>`) だけを使うコードは C++11 でも使えます。
   ライブラリ本体も C++11 でビルドする環境 (core 2.x の Arduino IDE) では、v2 の実装は
   空になります。
