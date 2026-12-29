@@ -188,6 +188,9 @@
 #if defined(M5HAL_DEBUG_ESPIDF_I2C_SLAVE_TX_FILL_MARKER_PIN) && !defined(LHAL_DEBUG_ESPIDF_I2C_SLAVE_TX_FILL_MARKER_PIN)
 #define LHAL_DEBUG_ESPIDF_I2C_SLAVE_TX_FILL_MARKER_PIN M5HAL_DEBUG_ESPIDF_I2C_SLAVE_TX_FILL_MARKER_PIN
 #endif
+#if defined(M5HAL_DEBUG_MEMORY_TEMP_STATS) && !defined(LHAL_DEBUG_MEMORY_TEMP_STATS)
+#define LHAL_DEBUG_MEMORY_TEMP_STATS M5HAL_DEBUG_MEMORY_TEMP_STATS
+#endif
 
 // ---------------------------------------------------------------------------
 // M5HAL_* public macro names for the v2 core (which defines LHAL_*).

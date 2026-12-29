@@ -7,9 +7,11 @@
 #ifndef LHAL_V2_HAL_DISPLAY_DISPLAY_HPP_
 #define LHAL_V2_HAL_DISPLAY_DISPLAY_HPP_
 
+#include "blitter.hpp"
 #include "framebuffer.hpp"
 #include "spi_display.hpp"
 #include "spi_panel_config.hpp"
+#include "strip_session.hpp"
 #include "write_rect_source.hpp"
 
 // When defined, LHAL_CONFIG_DISPLAY_ESP_LCD must have a numeric value of 0 or 1.
@@ -19,9 +21,13 @@
 
 // The esp_lcd backend is used only when the application's build provides the
 // esp_lcd component (an ESP-IDF component that does not REQUIRE it, for one,
-// does not); otherwise SpiDisplay is the portable provider. The choice is
-// made per translation unit: when several components share a type that holds
-// a SpiDisplay, give them all esp_lcd or set LHAL_CONFIG_DISPLAY_ESP_LCD to 0 for
+// does not); otherwise SpiDisplay is the portable provider. Note that on
+// ESP32-P4, the HAL component's CMakeLists.txt automatically adds `esp_lcd` to
+// `REQUIRES` (for MIPI-DSI board support), so `SpiDisplay` defaults to
+// `EspLcdSpiDisplay` on ESP32-P4 unless `LHAL_CONFIG_DISPLAY_ESP_LCD` is set
+// to 0 or `LHAL_V2_DISABLE_ESP_LCD` is defined. The choice is made per
+// translation unit: when several components share a type that holds a
+// SpiDisplay, give them all esp_lcd or set LHAL_CONFIG_DISPLAY_ESP_LCD to 0 for
 // all, so the type has one layout.
 #if defined(ESP_PLATFORM) && LHAL_CONFIG_DISPLAY_ESP_LCD && !defined(LHAL_V2_DISABLE_ESP_LCD) && defined(__has_include)
 #if __has_include(<esp_lcd_panel_ops.h>) && __has_include(<esp_lcd_io_spi.h>) && \
@@ -32,6 +38,7 @@
 
 namespace lhal::v2::display {
 
+using lhal_if::v2::BlitterHandle;
 using lhal_if::v2::DisplayHandle;
 using lhal_if::v2::ImageConstView;
 using lhal_if::v2::ImageView;

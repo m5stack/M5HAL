@@ -19,6 +19,7 @@ enum class usage_t : uint8_t {
     Temp,
     Persistent,
     PersistentSlow,
+    PersistentDma,
 };
 
 struct FallbackOps {
@@ -73,6 +74,10 @@ struct AllocatorState {
 
     FixedBlockPool<LHAL_CONFIG_MEMORY_TEMP_BLOCK_SIZE_BYTES, LHAL_CONFIG_MEMORY_TEMP_BLOCK_COUNT> temp_pool;
     std::atomic<size_t> temp_release_count{0};
+#if LHAL_DEBUG_MEMORY_TEMP_STATS
+    std::atomic<size_t> temp_fallback_ok_count{0};
+    std::atomic<size_t> temp_fallback_fail_count{0};
+#endif
     const FallbackOps fallback;
     std::atomic<uint32_t> refs{1};
 };
@@ -134,10 +139,13 @@ public:
 
     /// Allocates a buffer.
     ///
-    /// Temporary allocations use the internal fixed-block pool first and
-    /// fall back to the configured fallback allocator when the pool cannot
-    /// satisfy the request.
-    /// On ESP-IDF, Temp returns 64-byte-aligned, DMA-capable internal RAM.
+    /// Temporary allocations (`usage_t::Temp`) use the internal fixed-block
+    /// pool first and fall back to the configured fallback allocator when the
+    /// pool cannot satisfy the request.
+    /// `usage_t::PersistentDma` bypasses the shared temp pool and allocates
+    /// long-lived DMA-capable memory directly from the fallback allocator.
+    /// On ESP-IDF, both `Temp` and `PersistentDma` return 64-byte-aligned,
+    /// DMA-capable internal RAM.
     void* allocate(size_t size, usage_t usage = usage_t::Temp);
 
     /// Reallocates a buffer while preserving existing data.
@@ -191,6 +199,12 @@ public:
     bool hasTempPool() const;
     size_t largestFreeRun() const;
     size_t tempReleaseCount() const;
+#if LHAL_DEBUG_MEMORY_TEMP_STATS
+    /// Diagnostic counters enabled only when LHAL_DEBUG_MEMORY_TEMP_STATS=1.
+    size_t debugTempFallbackOkCount() const;
+    size_t debugTempFallbackFailCount() const;
+    size_t debugTempPoolSearchMissCount() const;
+#endif
 
     /// Returns whether `ptr` is the start of a live temp-pool allocation.
     ///

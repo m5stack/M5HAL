@@ -1,17 +1,22 @@
 {
   "manifest": "M5HAL",
-  "upstream_head_sha": "f72573acaf721ac64946c0747938a7b49ad92a8c",
-  "byte_identical_file_count": 281,
+  "upstream_head_sha": "038ef62d952a81ac6fd454cb76022da863d46196",
+  "byte_identical_file_count": 301,
   "fixed_abi_sha256": {
     "src/lhal_if/v2/bus/i2c.h": "f2d3eaa0d4d533d69bbce8008ec869694e9ef3598c3602cd7a3e8f616b4b7e07",
     "src/lhal_if/v2/bus/i2c.hpp": "684dd835992668156a61ad53558ae9fc43e35f38b716d4fae000552e18d43bd2",
     "src/lhal_if/v2/common.h": "3dff5c587f16bb530cb096e8535d248a96f4a2c36b3a4578a0df9e0529ace7ec",
-    "src/lhal_if/v2/image/display.h": "878e62ab51aa9f2d586ffec5a6980549e36b3f9526f004ca540b8e1048aa2d19",
+    "src/lhal_if/v2/image/blitter.h": "04ecdaa7d5aded8fc274750ec2e51910ea35bf2f3dedec31740409fb63e504e5",
+    "src/lhal_if/v2/image/blitter.hpp": "c6a11381e141be60ddfa8f4cde48f4a67b285149e4845447f4880e49d422961e",
+    "src/lhal_if/v2/image/display.h": "fea0746412eac9e5b78a62fb7d1afc9b75d16312c791e24dad577a5a30aa5df3",
     "src/lhal_if/v2/image/display.hpp": "d9ec1c60d33072dd3ed6011ba330762af3d3edfab0d7bf1e623d9ecc47d7d879",
     "src/lhal_if/v2/image/display_source.h": "e34221cce03a90fc5fea555fa0f73b9a64144cb031841972e93899df12420665",
     "src/lhal_if/v2/image/pixel_format.h": "89ef77419b1f30b5eba24a6b288e4cb08bc4d9d78877d34cad6e359a9972b7a8",
     "src/lhal_if/v2/image/pixel_format_ids.h": "bf35ce569d8d75237cc2ac364c085016f6135c34afc73cf4baa03da9b2ec4c3d",
-    "src/lhal_if/v2/image/view.h": "dd9ece61b0bbec23dbf40715cb0bdeef62250ffc71ee7d84c0cdbb22a5d41c39"
+    "src/lhal_if/v2/image/view.h": "dd9ece61b0bbec23dbf40715cb0bdeef62250ffc71ee7d84c0cdbb22a5d41c39",
+    "src/lhal_if/v2/input/touch.h": "bcd6a591b81e1f37227cb4539dc2aacd43e4fb4a29ca8cc7c4342838aab052ff",
+    "src/lhal_if/v2/input/touch.hpp": "b28d86dc88f6d6175fb25461831a2b6d9e940f0f0dcf78933448f75af264fa96",
+    "src/lhal_if/v2/input/touch_transform.h": "ef870d2a8669aca1c41a2fc615a277b9bd64ff6f31450093fb1a6f5a8a9bde7a"
   },
   "has_v0_preserved": true,
   "forbidden_pattern_hits": 0

@@ -44,7 +44,7 @@ M5HAL の各 API がどこまで変わりうるかを宣言する。 **段は sp
 
 | 段 | spec文書 |
 |---|---|
-| `experimental` | [design/frame.md](design/frame.md) / [design/bytecode.md](design/bytecode.md) / [design/remote.md](design/remote.md) |
+| `experimental` | [design/frame.md](design/frame.md) / [design/bytecode.md](design/bytecode.md) / [design/remote.md](design/remote.md) / [design/touch.md](design/touch.md) |
 | `unstable` | [design/bus_accessor.md](design/bus_accessor.md) / [design/bus_capabilities.md](design/bus_capabilities.md) / [design/configuration.md](design/configuration.md) / [design/console_log.md](design/console_log.md) / [design/data_io.md](design/data_io.md) / [design/errors.md](design/errors.md) / [design/gpio.md](design/gpio.md) / [design/i2c.md](design/i2c.md) / [design/i2c_slave.md](design/i2c_slave.md) / [design/i2s.md](design/i2s.md) / [design/memory.md](design/memory.md) / [design/pdm.md](design/pdm.md) / [design/runtime.md](design/runtime.md) / [design/service.md](design/service.md) / [design/slave_queue.md](design/slave_queue.md) / [design/spi.md](design/spi.md) / [design/transfer_desc.md](design/transfer_desc.md) / [design/uart.md](design/uart.md) / [design/v0_v2_coexistence.md](design/v0_v2_coexistence.md) / [design/variants.md](design/variants.md) |
 | `stable` | （なし） |
 

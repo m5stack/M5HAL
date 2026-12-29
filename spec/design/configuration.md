@@ -90,6 +90,7 @@ boolean switch は既定 off かつ値ベースで読み、marker pin のよう�
 | `M5HAL_DEBUG_ESPIDF_I2C_SLAVE_STRETCH_MARKER_PIN` | `13` | GPIO 番号 | stretch ISR marker の出力 pin。`M5HAL_DEBUG_ESPIDF_I2C_SLAVE_GPIO_MARKERS=1` のときのみ使用 |
 | `M5HAL_DEBUG_ESPIDF_I2C_SLAVE_NO_TX_WATERMARK` | `0` | `0`/`1` | `1`=先回りの TX FIFO water-mark 補充を止め、TX_EMPTY への reactive 補充だけにする A/B 診断 |
 | `M5HAL_DEBUG_ESPIDF_I2C_SLAVE_NO_CONTROLLER_CLOCK` | `0` | `0`/`1` | `1`=I2C 機能 clock の有効化を省き、C6/H2 等の cold-boot failure を再現する A/B 診断 |
+| `M5HAL_DEBUG_MEMORY_TEMP_STATS` | `0` | `0`/`1` | `1`=Temp プールのプール外確保 (成功/失敗) と連続空き不足 (search miss) を別々に数える診断カウンタを有効化 |
 
 ## バージョン/ABI切替
 

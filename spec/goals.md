@@ -67,7 +67,7 @@ v0 の実装・仕様は廃止までの間、内容を現状維持とする — 
 
 | 区分 | 内容 |
 |---|---|
-| **含める (v2)** | I2C / SPI / UART / I2S / PDM / GPIO のバス抽象、 Arduino / ESP-IDF / software / POSIX UART / remote framework variant、 ESP32 family platform variant、 リモートバス機構 ([design/remote.md](design/remote.md)、 UART/TCP transport、 push event / stream搬送)、 および矩形ピクセル搬送のための薄いディスプレイ C-ABI (`lhal_if/v2/image`) と SPI / `esp_lcd` / SDL3 プロバイダ。I2S ([design/i2s.md](design/i2s.md)) はlocal TX (再生) / RX (録音) / full duplex、PDM ([design/pdm.md](design/pdm.md)) は対応SoC上の16-bit mono PCM RXを扱う |
+| **含める (v2)** | I2C / SPI / UART / I2S / PDM / GPIO のバス抽象、 Arduino / ESP-IDF / software / POSIX UART / remote framework variant、 ESP32 family platform variant、 リモートバス機構 ([design/remote.md](design/remote.md)、 UART/TCP transport、 push event / stream搬送)、 矩形ピクセル搬送のための薄いディスプレイ C-ABI (`lhal_if/v2/image`) と SPI / `esp_lcd` / SDL3 プロバイダ、薄いタッチ入力 C-ABI (`lhal_if/v2/input`) と [代表 I2C プロバイダ](design/touch.md)。I2S ([design/i2s.md](design/i2s.md)) はlocal TX (再生) / RX (録音) / full duplex、PDM ([design/pdm.md](design/pdm.md)) は対応SoC上の16-bit mono PCM RXを扱う |
 | **現行スコープ外** | 図形・フォント・スプライト合成などの高度な描画ロジック、 音声/画像のドメインロジック (raw PCM・矩形ピクセルの搬送は含む)、 上位ライブラリ機能 |
 
 ## 対応プラットフォーム
