@@ -240,7 +240,7 @@ if (!closed.has_value()) { /* Report closed.error(). */ return; }
 ```
 
 - **配線と native 資源の識別**。通常の取得では `ResourceKey` の `Pins` が主キーになる。
-  I2C は SCL/SDA、SPI は CLK/MOSI/MISO、UART は TX/RX、I2S は BCLK/WS/DOUT/DIN、PDM は CLK/DIN で照合する。
+  I2C は SCL/SDA、SPI は CLK/MOSI/MISO (D2 か D3 を指定すれば D2/D3 も)、UART は TX/RX、I2S は BCLK/WS/DOUT/DIN、PDM は CLK/DIN で照合する。
   明示的な borrowed policy も配線を指定すれば同じ主キーを使う。配線を全省略した native object は
   `Native` を使う。POSIX の fd / path は配線を省略する。必須配線の一部だけを指定すると
   `INVALID_ARGUMENT`。同じキーで異なる binding や非互換設定を指定すると `INVALID_STATE` を返す。

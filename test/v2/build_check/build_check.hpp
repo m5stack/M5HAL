@@ -383,20 +383,34 @@ static_assert(LHAL_V2_SELECTED_VARIANT_I2C == LHAL_V2_VARIANT_ID_FRAMEWORK_SOFTW
               "scan order: software provides I2C on a plain host build");
 #endif
 
+// Dual-core ESP32 / ESP32-S3 use the register-level SPI backend by default. The
+// condition is spelled out here instead of reusing the backend's own macros so
+// that an accidental change of the default is caught.
+#if defined(ESP_PLATFORM) && LHAL_ESPIDF_SPI_HAS_MASTER && !defined(CONFIG_FREERTOS_UNICORE) && \
+    (defined(CONFIG_IDF_TARGET_ESP32) || defined(CONFIG_IDF_TARGET_ESP32S3))
+#define BUILD_CHECK_EXPECT_PLATFORM_SPI 1
+static_assert(LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_PLATFORM_ESP32,
+              "scan order: the ESP32 platform variant wins SPI on dual-core ESP32 / ESP32-S3");
+#else
+#define BUILD_CHECK_EXPECT_PLATFORM_SPI 0
+#endif
+
 #if defined(ARDUINO)
-static_assert(LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ARDUINO,
-              "scan order: arduino wins SPI when present");
+static_assert(BUILD_CHECK_EXPECT_PLATFORM_SPI || LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ARDUINO,
+              "scan order: arduino wins SPI over the other frameworks");
 static_assert(std::is_same<decltype(std::declval<::m5::hal::v2::spi::BusView&>().acquire(
                                std::declval<const ::m5::hal::v2::spi::BusConfig&>(),
                                ::m5::hal::v2::native::borrowed(std::declval<::SPIClass&>()))),
                            ::m5::hal::v2::result_t<::m5::hal::v2::spi::BusHandle>>::value);
 #elif defined(ESP_PLATFORM) && LHAL_ESPIDF_SPI_HAS_MASTER
-static_assert(LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF,
-              "scan order: espidf wins SPI on a plain IDF build");
+static_assert(BUILD_CHECK_EXPECT_PLATFORM_SPI || LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_ESPIDF,
+              "scan order: espidf wins SPI over the other frameworks on a plain IDF build");
 #else
 static_assert(LHAL_V2_SELECTED_VARIANT_SPI == LHAL_V2_VARIANT_ID_FRAMEWORK_SOFTWARE,
               "scan order: software provides the SPI fallback");
 #endif
+
+#undef BUILD_CHECK_EXPECT_PLATFORM_SPI
 
 #if defined(ARDUINO)
 static_assert(std::is_same<decltype(std::declval<::m5::hal::v2::uart::BusView&>().acquire(

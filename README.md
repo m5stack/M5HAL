@@ -20,7 +20,7 @@ incompatibly. See the [stability policy](spec/stability.md).
   ESP32 only: on non-ESP cores, consume the library as source (for example a
   Git `lib_deps` entry) — the in-source core allowlist is what defines support
   there.
-- Direct ESP-IDF component use requires ESP-IDF 5.0 or later. Preview SoCs
+- Direct ESP-IDF component use requires ESP-IDF 5.1 or later. Preview SoCs
   need newer floors: esp32h21 needs 5.5+, and esp32h4 needs 6.0+ (enforced by
   an explicit compile-time error). Arduino-ESP32 support includes core 2.x,
   whose bundled SDK is ESP-IDF 4.4.
@@ -53,10 +53,6 @@ incompatibly. See the [stability policy](spec/stability.md).
   dependencies:
     m5stack/M5HAL: "*"
   ```
-
-  ESP-IDF 5.0's bundled component manager predates the current manifest schema.
-  In an activated ESP-IDF 5.0 environment, update it with
-  `python -m pip install --upgrade idf-component-manager`.
 
 <!-- pair: quickstart -->
 ## v2 quick start

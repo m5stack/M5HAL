@@ -9,7 +9,7 @@
 # public compile fences across selected Arduino / ESP-IDF generations; this
 # workflow covers official component integration for all supported chip targets.
 #
-# Coverage: the declared floor (v5.0 + esp32), the 10 official chips on TWO
+# Coverage: the declared floor (v5.1 + esp32), the 10 official chips on TWO
 # framework generations (release-v5.5 = current stable baseline, release-v6.0 =
 # newest), plus the two preview-status SoCs (esp32h21, esp32h4) on v6.0 via
 # `idf.py --preview`. esp32h4 REQUIRES v6.0
@@ -56,7 +56,7 @@ jobs:
         include:
           # Minimum declared ESP-IDF version. One baseline target is enough to
           # catch accidental use of APIs introduced after the public floor.
-          - idf: 'v5.0'
+          - idf: 'v5.1'
             target: esp32
           # Preview-status SoCs need `idf.py --preview`. esp32h4 REQUIRES v6.0;
           # esp32h21 rides the same v6.0 preview lane.

@@ -100,6 +100,27 @@ if(COMMAND idf_component_register)
         set(lhal_usb_jtag_req "")
     endif()
 
+    # The LEDC backlight header includes driver/ledc.h, which ESP-IDF v5.3+
+    # keeps in its own component.
+    if("___idf_esp_driver_ledc" IN_LIST lhal_component_targets)
+        set(lhal_ledc_req esp_driver_ledc)
+    else()
+        set(lhal_ledc_req "")
+    endif()
+
+    # The ESP32-P4 display, blitter and board headers include headers of these
+    # components. Only on ESP32-P4: exposing esp_lcd also changes the default
+    # SPI display implementation.
+    set(lhal_display_req "")
+    idf_build_get_property(lhal_idf_target IDF_TARGET)
+    if(lhal_idf_target STREQUAL "esp32p4")
+        foreach(dep esp_lcd esp_driver_ppa esp_mm esp_hw_support)
+            if("___idf_${dep}" IN_LIST lhal_component_targets)
+                list(APPEND lhal_display_req ${dep})
+            endif()
+        endforeach()
+    endif()
+
     idf_component_register(
         SRCS
             "src/M5HAL_v0.cpp"
@@ -111,7 +132,7 @@ if(COMMAND idf_component_register)
         # impl/ holds the .inl implementation bodies included only by the
         # TUs above; it is private so consumers never see it on their path.
         PRIV_INCLUDE_DIRS "impl"
-        REQUIRES M5Utility esp_timer ${lhal_gpio_req} ${lhal_i2c_req} ${lhal_spi_req} ${lhal_uart_req} ${lhal_i2s_req} ${lhal_arduino_req} ${lhal_tinyusb_req} ${lhal_usb_jtag_req}
+        REQUIRES M5Utility esp_timer ${lhal_gpio_req} ${lhal_i2c_req} ${lhal_spi_req} ${lhal_uart_req} ${lhal_i2s_req} ${lhal_arduino_req} ${lhal_tinyusb_req} ${lhal_usb_jtag_req} ${lhal_ledc_req} ${lhal_display_req}
     )
     target_compile_features(${COMPONENT_LIB} PUBLIC cxx_std_17)
 else()

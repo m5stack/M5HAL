@@ -43,15 +43,15 @@ DMAキューに積み、完了待ちや`transferBusy()`の呼び出しでchunk�
 
 共通機構は [bus_accessor.md](bus_accessor.md) §Bus の保持 を参照。本 kind 固有の差分のみ以下に示す。
 
-- **portable acquireのidentity projection = `Pins` tagのCLK / MOSI / MISO**。DC / quadピン
-  (`d2..d7`)はidentity外だが、再取得時には主キーと合わせて互換性検査され、不一致は
+- **portable acquireのidentity projection = `Pins` tagのCLK / MOSI / MISO**。D2 か D3 を指定した構成では
+  D2 / D3 も加えた 5 ピンになり、D2 / D3 の無い構成とは別のバスとして扱う。DC と `d4..d7` はidentity外だが、再取得時には主キーと合わせて互換性検査され、不一致は
   `INVALID_STATE` で拒否される（黙って first-config-wins にはならない）。CS はバス設定ではなく
   `MasterAccessConfig`（Access ごと）が持つ ([bus_accessor.md](bus_accessor.md) §Busの保持)。
 - SPI は I2C と同じ **managed BusView policy** を使う。portable `acquire(cfg)`はbuildで選ばれた
   providerを使い、`LogicalBusConfig` による `acquire(cfg)` は配線と `AllocationIntent` だけを
   記録し、`commitBuses(m5::hal::v2::bus::WaitForever{})` が HW controller を優先度順に割り当てる。commit の優先度、snapshot 駆動の
   atomicity 方針、query API は [i2c.md](i2c.md) §intent 駆動の HW 割当と同じ。SPI 固有の identity は
-  CLK / MOSI / MISO で、MISO-less 構成は MISO を未接続 sentinel として同一ポリシーに載る。
+  portable と同じ (CLK / MOSI / MISO、D2 か D3 を指定すれば 5 ピン) で、MISO-less 構成は MISO を未接続 sentinel として同一ポリシーに載る。
 - facade alias 機構は [variants.md](variants.md) §facade kind を参照。
 
 ## BusConfig の役割
@@ -180,7 +180,8 @@ MOSI を入力へ切り替える。Arduino `SPIClass` は送受の向きを切�
   含む)・bytecode の `configure` が backend に渡す前に拒否する
 - **欠線・能力不足・未実装は backend が `UNSUPPORTED`**: `HalfDuplex` で MISO の無い受信、
   `HalfDuplexSharedMosi` で MOSI が無い・非対応 backend、`DcMode::Pin` で解決後の pin が無い、
-  未実装の複線 (`Dual` / `Quad` / `Octal`) と `DcMode::Bit`。最初の転送クロックと Source の消費より前に返す
+  複線の相 (`Dual` / `Quad`) に backend が対応しないか必要なピンが無い、未実装の `Octal` と `DcMode::Bit`。
+  `Dual` / `Quad` に対応するのは ESP-IDF の backend で、`HalfDuplex` のときに限る。最初の転送クロックと Source の消費より前に返す
 
 `setSpiMode` には `spi::Mode::Mode0`〜`Mode3`、`setBitOrder` には `spi::BitOrder::MsbFirst` または
 `spi::BitOrder::LsbFirst` を渡す。master の `MasterAccessConfig` と slave の `SlaveBusConfig` で共通。

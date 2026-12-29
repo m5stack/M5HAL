@@ -40,6 +40,9 @@ selection policyの全面分離は、複数の同格providerを動的な規則�
 8. stub fallback         (常に末尾、 必ず scan)
 ```
 
+デュアルコアの ESP32 と ESP32-S3 では platform variant が SPI も申告するので、Arduino・ESP-IDF のどちらでも
+レジスタを直接操作する SPI backend が既定になる (`M5HAL_CONFIG_PLATFORM_ESP32_SPI`、[configuration.md](configuration.md))。
+
 `M5HAL_FRAMEWORK_HAS_FREERTOS` は v0 互換のため `<FreeRTOS.h>` または `<freertos/FreeRTOS.h>` で `1` になるが、
 v2 の freertos framework 走査条件は `LHAL_FRAMEWORK_HAS_FREERTOS` (`<freertos/FreeRTOS.h>`) である。
 v2 で FreeRTOS variant が選択されたかの判定には `M5HAL_V2_SELECTED_VARIANT_RUNTIME_TASK` /

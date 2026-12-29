@@ -8,8 +8,16 @@
 
 #include "../../v2/build_check/build_check.hpp"
 
+void m5halBoardsCheck();
+
+// Never set: the board code only has to compile and link here.
+static volatile bool run_boards_check = false;
+
 extern "C" void app_main(void)
 {
+    if (run_boards_check) {
+        m5halBoardsCheck();
+    }
     m5hal_build_test_app_main();
     m5hal_build_check::v2::compileApiSurface();
 }
