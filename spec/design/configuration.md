@@ -11,6 +11,7 @@ consumer TU を含む関連する全 TU に同じ値を渡す。ヘッダ includ
 
 | マクロ | 既定 | 値 | 効果 | 既定の定義位置 |
 |---|---|---|---|---|
+| `M5HAL_CONFIG_PLATFORM_ESP32_SPI` | `1` (2コア ESP32-S3 / ESP32 無印) / `0` (その他) | `0`/`1` | 直接レジスタ高速 SPI 経路 (`Bus_esp32`) を variant 走査へ参加させる (`M5HAL_CONFIG_VARIANT_SPI` と直交)。非 unicore の ESP32-S3 (GDMA TX) および非 unicore の ESP32 無印 (`SPI_TRANS_DONE`) は既定 `1`（`-DM5HAL_CONFIG_PLATFORM_ESP32_SPI=0` で `Bus_espidf` へ戻せる）。ESP32-S3 unicore は既定 `0` の opt-in。その他の SoC および ESP32 無印 unicore は明示 `=1` でも対象外（`Bus_espidf`、差分 0 B） | `variants/platforms/espressif/esp32/hal/spi/config.hpp` |
 | `M5HAL_CONFIG_POSIX_UART` | `1` | `0`/`1` | `1`=POSIX host で termios serial を既定 UART provider として自動提供。 `0`=抑止 (host で UART kind を未提供へ戻す)。 **UART kind のみ** に作用し、 posix variant の runtime kind は影響を受けない ([runtime.md](runtime.md)) | `variants/frameworks/_checker.hpp` |
 | `M5HAL_CONFIG_REMOTE_VARIANT` | `0` | `0`/`1` | `1` のとき remote variant を framework winner scan に参加させる (`M5HAL_FRAMEWORK_HAS_REMOTE`) | `variants/frameworks/_checker.hpp` |
 | `M5HAL_CONFIG_VARIANT_RUNTIME` | `M5HAL_V2_VARIANT_ID_NONE` | 登録済み `M5HAL_V2_VARIANT_ID_*` | time providerを指定。`NONE`はoverrideなし。無効指定はcompile error | `src/m5_hal_config.hpp` |
